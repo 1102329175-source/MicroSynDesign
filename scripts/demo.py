@@ -35,7 +35,8 @@ def run_demo(base_url: str):
                         elif kind == "terminal":
                             terminal = data
             assert terminal and terminal["status"] == "completed", terminal
-            assert completed == EXPECTED, completed
+            assert completed[0] == EXPECTED[0] and set(completed[1:3]) == set(EXPECTED[1:3]), completed
+            assert completed[3:] == EXPECTED[3:], completed
             return client.get(f"/api/tasks/{task}").raise_for_status().json()
 
         initial = submit("设计一个土壤养分转化的模拟群落，包含三个成员，希望兼顾功能互补和稳定性。")

@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
+from backend.events import WorkflowEvent
 from backend.schemas import Task
 
 
@@ -116,15 +117,23 @@ class Store:
             (task_id, kind, json.dumps(payload, ensure_ascii=False)),
         )
 
-    def append(self, task_id, kind, payload):
-        task = self.get_task(task_id)
+    def record(self, event: WorkflowEvent, agent: dict | None = None):
+        task = self.get_task(event.task_id)
         if not task or task.task_status != "running":
             return
+        payload = event.model_dump(exclude_none=True)
         with self.connect() as conn:
-            if kind == "step":
-                task.agent_steps.append({**payload, "timestamp": now()})
-                conn.execute("UPDATE tasks SET data=? WHERE task_id=?", (task.model_dump_json(), task_id))
-            self._event(conn, task_id, kind, payload)
+            self._event(conn, event.task_id, event.event, payload)
+            if agent and event.event in {"agent_started", "agent_completed", "agent_failed"}:
+                step = {**agent, **payload}
+                task.agent_steps.append(step)
+                self._event(conn, event.task_id, "step", step)
+            elif event.event in {"tool_started", "tool_completed", "tool_failed"}:
+                task.tool_events.append(payload)
+            elif event.event == "message_delta":
+                self._event(conn, event.task_id, "delta", payload)
+            if event.event in {"agent_started", "agent_completed", "agent_failed", "tool_started", "tool_completed", "tool_failed"}:
+                conn.execute("UPDATE tasks SET data=? WHERE task_id=?", (task.model_dump_json(), event.task_id))
 
     def finish(self, task_id, status, **updates):
         task = self.get_task(task_id)
@@ -135,5 +144,9 @@ class Store:
             conn.execute("UPDATE tasks SET status=?, data=? WHERE task_id=?", (
                 status, final.model_dump_json(), task_id,
             ))
-            self._event(conn, task_id, "terminal", {"task_id": task_id, "status": status, "error": final.error})
+            detail = final.error or {
+                "completed": "已生成报告", "clarification": "等待用户补充需求",
+            }.get(status, "任务已结束")
+            terminal = WorkflowEvent.create("terminal", task_id, "workflow", status, detail)
+            self._event(conn, task_id, "terminal", {**terminal.model_dump(exclude_none=True), "error": final.error})
         return final

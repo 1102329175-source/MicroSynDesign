@@ -1,178 +1,220 @@
+import asyncio
+from collections import Counter
 from collections.abc import Awaitable, Callable
-from functools import partial
 from typing import TypedDict
 
-import yaml
 from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
-from pydantic import BaseModel, TypeAdapter
 
-from backend.config import ROOT, Settings
+from backend.agents.registry import AGENTS
+from backend.agents.runner import AgentRun
+from backend.config import Settings
+from backend.llm.client import LLMClient
 from backend.schemas import (
-    AgentKey, Community, Intent, Interaction, LiteratureResult, ReviewResult, Scores, Strain,
+    AgentKey, Candidate, Community, DesignRequest, Intent, Interaction,
+    LiteratureResult, ReviewResult, Scores, Strain,
 )
-from backend.tools.computation import (
-    SCENARIOS, analyze_metabolic_interaction, optimize_community, predict_community_function,
-)
-from backend.tools.intent import interpret
-from backend.tools.knowledge import extract_strain_features, query_strain, search_literature
-from backend.tools.report import generate_design_report, review
-
-
-class AgentConfig(BaseModel):
-    label: str
-    tool: str
-    description: str
-
-
-AGENTS = TypeAdapter(dict[AgentKey, AgentConfig]).validate_python(
-    yaml.safe_load((ROOT / "backend/agents.yaml").read_text(encoding="utf-8"))
-)
+from backend.simulation import SIMULATION
+from backend.tools.computation import RELATIONS, SCENARIOS
+from backend.tools.intent import fallback_request, prepare_request
 
 
 class DesignState(TypedDict, total=False):
     task_id: str
-    source_task_id: str
     requirement: str
+    source_task_id: str
     previous_intent: Intent | None
+    previous_literature: LiteratureResult
+    pending_request: DesignRequest
+    pending_requirement: str
     focus: Community | None
+    design_request: DesignRequest
+    decision_source: str
     intent: Intent
+    agent_plan: list[AgentKey]
     literature: LiteratureResult
     strains: list[Strain]
+    candidates: list[Candidate]
     features: dict
     interactions: list[Interaction]
+    interaction_explanation: str
     baseline: Scores | None
     comparison: str
     plans: list[Community]
     evaluations: int
     audit: ReviewResult
+    audit_emphasis: list[str]
+    scoring_version: str
     reply: str
     report: str
 
 
-async def master(state: DesignState, settings: Settings):
-    intent = await interpret(state["requirement"], settings, state.get("previous_intent"), state.get("focus"))
-    return {"intent": intent}, f"识别情景：{SCENARIOS[intent.scenario][0]} · 成员数 {intent.member_count} · 路由 {intent.selected_by}"
+async def master(run: AgentRun):
+    state = run.state
+    text = state["requirement"]
+    previous, focus, pending = (state.get(key) for key in ("previous_intent", "focus", "pending_request"))
+    combined = state.get("pending_requirement", "")
+    combined = combined + "\n" + text if combined else text
+    proposed = await run.annotate({
+        "user_requirement": text,
+        "previous_intent": previous,
+        "focus": {"members": focus.members, "scenario": focus.application_context} if focus else None,
+        "pending_request": pending,
+        "pending_requirement": state.get("pending_requirement"),
+        "can_reuse_papers": bool(state.get("previous_literature")),
+    })
+    selected_by = "model" if proposed else "fallback" if run.client else "rules"
+    proposed = proposed or fallback_request(text, previous, pending)
+    prior_scene = previous.scenario if previous else None
+    request, intent, plan = prepare_request(
+        proposed, text, combined, previous, focus, pending, selected_by,
+        bool(state.get("previous_literature") and (proposed.scenario or prior_scene) == prior_scene),
+    )
+    result = {"design_request": request, "agent_plan": plan, "decision_source": selected_by}
+    if not intent:
+        question = request.clarification_question or "请补充模拟设计需求。"
+        run.emit("clarification_required", "clarification", question)
+        run.emit("message_delta", "running", question, text=question)
+        return {**result, "reply": question}, "等待用户补充需求"
+    return {**result, "intent": intent}, (
+        f"已解析 {SCENARIOS[intent.scenario][0]} · {intent.member_count} 位成员 · {selected_by}"
+    )
 
 
-async def literature(_state: DesignState, settings: Settings):
-    evidence = await search_literature(settings.literature_online)
+async def literature(run: AgentRun):
+    intent = run.state["intent"]
+    if "literature" not in run.state["agent_plan"]:
+        return {"literature": run.state["previous_literature"]}, "复用同情景已保存的文献记录"
+    annotation = await run.annotate({
+        "scenario": intent.scenario, "target": SCENARIOS[intent.scenario][1],
+    }, "search_literature")
+    evidence = await run.invoke("search_literature")
+    if annotation:
+        indices = list(dict.fromkeys(i for i in annotation.paper_indices if 0 <= i < len(evidence.papers)))
+        evidence = evidence.model_copy(update={"highlighted": indices})
     source = {"local": "本地书目", "online": "Europe PMC", "fallback": "在线检索回退到本地书目"}[evidence.retrieval]
-    return {"literature": evidence}, f"{source} · {len(evidence.papers)} 条背景文献"
+    return {"literature": evidence}, f"{source} · {len(evidence.papers)} 条资料"
 
 
-async def strain(state: DesignState):
-    pool = query_strain(state["intent"])
-    return {"strains": pool, "features": extract_strain_features(pool)}, f"载入 {len(pool)} 个模拟实体"
+async def strain(run: AgentRun):
+    intent = run.state["intent"]
+    annotation = await run.annotate({"intent": intent}, "query_strain")
+    pool = await run.invoke("query_strain")
+    run.state["strains"] = pool
+    features = await run.invoke("extract_strain_features")
+    priority = set(annotation.priority_ids) if annotation else set()
+    candidates = [
+        Candidate(strain=item, prioritized=item.strain_id in priority, reason=(
+            ("当前情景角色" if item.scenario == intent.scenario else "跨情景共享角色"
+             if item.scenario == "general" else "通用情景可用角色") + f" · {item.role} · Simulation"
+        ))
+        for item in pool
+    ]
+    return {"strains": pool, "candidates": candidates, "features": features}, f"读取 {len(pool)} 个模拟档案"
 
 
-async def interaction(state: DesignState):
-    edges = analyze_metabolic_interaction(state["strains"])
-    return {"interactions": edges}, f"计算 {len(edges)} 条模拟关联"
+async def interaction(run: AgentRun):
+    annotation = await run.annotate({"candidate_count": len(run.state["strains"])}, "analyze_metabolic_interaction")
+    edges = await run.invoke("analyze_metabolic_interaction")
+    counts = Counter(e.interaction_type for e in edges)
+    focus = list(dict.fromkeys(annotation.focus)) if annotation else []
+    ordered = [kind for kind in dict.fromkeys([*focus, *counts]) if counts[kind]]
+    explanation = "候选池抽象规则产生 " + "、".join(f"{RELATIONS[kind]} {counts[kind]} 条" for kind in ordered) + "。"
+    if not ordered:
+        explanation = "当前候选池没有可比较的模拟互作。"
+    return {"interactions": edges, "interaction_explanation": explanation}, explanation
 
 
-async def prediction(state: DesignState):
-    intent, pool = state["intent"], state["strains"]
-    focus = state.get("focus")
-    baseline = None
-    comparison = ""
-    if focus and intent.action == "remove" and focus.application_context == intent.scenario:
-        by_id = {strain.strain_id: strain for strain in query_strain(intent.model_copy(update={"excluded": []}))}
-        prior = [m for m in focus.members if m.strain_id in by_id]
-        remaining = [m for m in prior if m.strain_id not in intent.excluded]
-        lost = [m.strain_id for m in prior if m.strain_id in intent.excluded]
-
-        def evaluate(members):
-            entities = [by_id[m.strain_id] for m in members]
-            total = sum(m.weight for m in members)
-            weights = tuple(m.weight / total for m in members)
-            return predict_community_function(entities, weights, analyze_metabolic_interaction(entities), intent)
-
-        if lost and remaining:
-            before, after = evaluate(prior), evaluate(remaining)
-            comparison = (
-                f"从所选模拟方案移除 { '、'.join(lost) } 后，按剩余权重重新归一化。"
-                f"规则功能分 {before.function:.2f} → {after.function:.2f}，"
-                f"稳定性指标 {before.stability:.2f} → {after.stability:.2f}。"
-                "下方方案按当前成员数重新枚举。"
-            )
-        elif lost:
-            comparison = "所选方案的成员均被排除，剩余方案无法评分。"
-        else:
-            comparison = "排除编号在所选方案中未命中。下方方案按更新后的样本池重新枚举。"
-    elif focus and intent.action == "explain":
-        roles = "、".join(f"{m.name}承担{m.role}" for m in focus.members)
-        comparison = f"所选方案包含 {roles}。{focus.design_rationale}相对权重来自规则综合分的网格搜索。"
-    elif focus and intent.action == "alternative":
-        comparison = "替代搜索排除了所选方案的完整成员组合，保留当前情景和约束。"
-    if len(pool) >= intent.member_count:
-        group = pool[:intent.member_count]
-        size = len(group)
-        baseline = predict_community_function(group, (1 / size,) * size, analyze_metabolic_interaction(group), intent)
+async def prediction(run: AgentRun):
+    result = await run.invoke("predict_community_function")
+    baseline = result.baseline
     note = f"等权基线综合分 {baseline.overall:.2f}" if baseline else "当前样本池不足以构造等权基线"
-    return {"baseline": baseline, "comparison": comparison}, note
+    return {"baseline": baseline, "comparison": result.comparison}, note
 
 
-async def optimization(state: DesignState):
-    intent, focus = state["intent"], state.get("focus")
-    avoid = {m.strain_id for m in focus.members} if focus and intent.action == "alternative" else set()
-    plans, count = optimize_community(state["strains"], state["interactions"], intent, avoid)
+async def optimization(run: AgentRun):
+    result = await run.invoke("optimize_community")
+    plans, count = result.plans, result.evaluations
     return {"plans": plans, "evaluations": count}, f"评估 {count} 个权重组合 · 保留 {len(plans)} 个方案"
 
 
-async def finalize(state: DesignState):
-    intent, plans, pool = state["intent"], state["plans"], state["strains"]
-    evidence = state["literature"]
-    audit = review(pool, plans, evidence)
-    report = generate_design_report(
-        state["task_id"], state["requirement"], intent, pool, plans, evidence,
-        audit, state["evaluations"], state["comparison"], state.get("source_task_id"),
-    )
+async def finalize(run: AgentRun):
+    state = run.state
+    intent, plans = state["intent"], state["plans"]
+    annotation = await run.annotate({"plan_count": len(plans), "scoring_version": SIMULATION.version}, "review")
+    audit = await run.invoke("review")
+    state["audit"] = audit
+    emphasis = {
+        "source": "来源可追溯", "interaction": "边来自确定性规则",
+        "weights": "成员权重归一化", "simulation": "明确 Simulation 与文献证据边界",
+    }
+    topics = [emphasis[topic] for topic in dict.fromkeys(annotation.emphasis)] if annotation else []
+    if topics:
+        audit = audit.model_copy(update={"checks": [*audit.checks, "审核关注项为 " + "、".join(topics) + "。"]})
+        state["audit"] = audit
+
     scene = SCENARIOS[intent.scenario][0]
-    intro = f"**Simulation · {scene}**\n\n"
-    comparison = state["comparison"]
+    paragraphs = [f"**Simulation · {scene}**"]
+    if state["comparison"]:
+        paragraphs.append(state["comparison"])
     if plans:
         top = plans[0]
         members = "、".join(f"{m.name}（{m.strain_id}，{m.weight:.0%}）" for m in top.members)
-        conclusion = (
-            f"本轮得到 {len(plans)} 个模拟方案。综合分最高的方案由 {members} 组成。"
-            f"{top.design_rationale}\n\n"
+        paragraphs += [
+            f"本轮得到 {len(plans)} 个模拟方案。综合分最高的方案由 {members} 组成。{top.design_rationale}",
             f"功能规则分 **{top.predicted_function.function:.2f}**，"
-            f"稳定性指标 **{top.predicted_function.stability:.2f}**。完整计算和方法背景见设计报告。"
-        )
+            f"稳定性指标 **{top.predicted_function.stability:.2f}**。完整计算和方法背景见设计报告。",
+        ]
     else:
-        conclusion = "当前模拟样本池无法满足该成员数及排除条件。可以减少成员数或切换演示情景。"
-    reply = intro + (comparison + "\n\n" if comparison else "") + conclusion
-    return {"audit": audit, "report": report, "reply": reply}, "已核对证据标签并生成 Markdown"
+        paragraphs.append("当前模拟样本池无法满足该成员数及排除条件。可以减少成员数或切换演示情景。")
+    for index, paragraph in enumerate(paragraphs):
+        text = paragraph if index == 0 else "\n\n" + paragraph
+        run.emit("message_delta", "running", text, text=text)
+        await asyncio.sleep(0)
+    report = await run.invoke("generate_design_report")
+    return {
+        "audit": audit, "audit_emphasis": topics, "report": report, "reply": "\n\n".join(paragraphs),
+        "scoring_version": SIMULATION.version,
+    }, "已核对证据标签并生成 Markdown"
 
 
-Node = Callable[[DesignState], Awaitable[tuple[dict, str]]]
+Node = Callable[[AgentRun], Awaitable[tuple[dict, str]]]
 
 
-def traced(key: AgentKey, node: Node):
-    async def run(state: DesignState):
-        writer = get_stream_writer()
-        config = AGENTS[key].model_dump()
-        writer({"agent": key, **config, "status": "running", "detail": config["description"]})
-        data, detail = await node(state)
-        writer({"agent": key, **config, "status": "completed", "detail": detail})
-        return data
+def traced(key: AgentKey, node: Node, settings: Settings, client: LLMClient | None):
+    async def execute(state: DesignState):
+        active_client = client if key == "master" or (
+            state.get("intent") is not None and state["intent"].selected_by == "model"
+        ) else None
+        run = AgentRun(key, {**state, "literature_online": settings.literature_online}, get_stream_writer(), active_client)
+        run.emit("agent_started", "running", run.config.description)
+        try:
+            result, detail = await node(run)
+        except Exception:
+            run.emit("agent_failed", "failed", "节点执行失败")
+            raise
+        run.emit("agent_completed", "completed", detail)
+        return result
 
-    return run
+    return execute
 
 
-def build_graph(settings: Settings, checkpointer):
+def build_graph(settings: Settings, checkpointer, client: LLMClient | None = None):
     graph = StateGraph(DesignState)
     nodes = {
-        "master": partial(master, settings=settings),
-        "literature": partial(literature, settings=settings),
-        "strain": strain, "interaction": interaction, "prediction": prediction,
-        "optimization": optimization, "review": finalize,
+        "master": master, "literature": literature, "strain": strain, "interaction": interaction,
+        "prediction": prediction, "optimization": optimization, "review": finalize,
     }
-    previous = START
-    for name, node in nodes.items():
-        graph.add_node(name, traced(name, node))
-        graph.add_edge(previous, name)
-        previous = name
-    graph.add_edge(previous, END)
+    for key, node in nodes.items():
+        graph.add_node(key, traced(key, node, settings, client))
+    graph.add_edge(START, "master")
+    graph.add_conditional_edges(
+        "master", lambda state: ["stop"] if state["design_request"].needs_clarification else ["literature", "strain"],
+        {"stop": END, "literature": "literature", "strain": "strain"},
+    )
+    graph.add_edge(["literature", "strain"], "interaction")
+    graph.add_edge("interaction", "prediction")
+    graph.add_edge("prediction", "optimization")
+    graph.add_edge("optimization", "review")
+    graph.add_edge("review", END)
     return graph.compile(checkpointer=checkpointer)

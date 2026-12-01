@@ -1,13 +1,59 @@
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import urlparse
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 Scenario = Literal["soil", "water", "general"]
 Action = Literal["design", "explain", "remove", "alternative"]
 Relation = Literal["exchange", "complement", "competition", "antagonism", "unknown"]
-TaskStatus = Literal["running", "completed", "cancelled", "failed"]
+TaskStatus = Literal["running", "completed", "cancelled", "failed", "clarification"]
 AgentKey = Literal["master", "literature", "strain", "interaction", "prediction", "optimization", "review"]
+ModelStrainID = Annotated[str, Field(pattern=r"^SIM-[0-9]{3}$")]
+Preference = Literal["balanced", "stability_first", "function_first"]
+EvidenceTopic = Literal["source", "interaction", "weights", "simulation"]
+SearchKeyword = Literal[
+    "soil ecology", "nutrient cycling", "aquatic ecology", "functional diversity",
+    "community assembly", "ecological modeling", "community dynamics", "reproducibility",
+]
+
+
+class StructuredOutput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class DesignRequest(StructuredOutput):
+    action: Action
+    scenario: Scenario | None = None
+    target_function: str | None = Field(default=None, max_length=180)
+    application_context: str | None = Field(default=None, max_length=180)
+    member_count: int | None = Field(default=None, ge=2, le=4)
+    stability_preference: Preference | None = None
+    constraints: list[Annotated[str, Field(max_length=180)]] = Field(default_factory=list, max_length=8)
+    excluded_strains: list[ModelStrainID] = Field(default_factory=list, max_length=10)
+    needs_clarification: bool
+    clarification_question: str | None = Field(default=None, max_length=240)
+    agents: list[AgentKey] = Field(default_factory=list, max_length=7)
+
+    @field_validator("constraints", "excluded_strains", "agents", mode="before")
+    @classmethod
+    def empty_optional_list(cls, value):
+        return [] if value is None else value
+
+
+class LiteratureAnnotation(StructuredOutput):
+    paper_indices: list[int] = Field(default_factory=list, max_length=6)
+
+
+class StrainAnnotation(StructuredOutput):
+    priority_ids: list[ModelStrainID] = Field(default_factory=list, max_length=10)
+
+
+class InteractionAnnotation(StructuredOutput):
+    focus: list[Relation] = Field(default_factory=list, max_length=5)
+
+
+class ReviewAnnotation(StructuredOutput):
+    emphasis: list[EvidenceTopic] = Field(default_factory=list, max_length=4)
 
 
 class StrainFeatures(BaseModel):
@@ -36,6 +82,10 @@ class Paper(BaseModel):
     url: str
     year: str
     source: str
+    abstract: str = ""
+    study_object: str = ""
+    study_type: Literal["method_background", "experimental_abstract", "unverified"] = "method_background"
+    evidence_note: str = ""
     evidence_level: Literal["literature_background"] = "literature_background"
 
     @field_validator("url")
@@ -50,6 +100,15 @@ class Paper(BaseModel):
 class LiteratureResult(BaseModel):
     papers: list[Paper]
     retrieval: Literal["local", "online", "fallback"]
+    keywords: list[SearchKeyword] = Field(default_factory=list)
+    query: str | None = None
+    highlighted: list[int] = Field(default_factory=list)
+
+
+class Candidate(BaseModel):
+    strain: Strain
+    reason: str
+    prioritized: bool = False
 
 
 class Interaction(BaseModel):
@@ -98,6 +157,16 @@ class Community(BaseModel):
     evidence_level: Literal["simulation"] = "simulation"
 
 
+class BaselineResult(StructuredOutput):
+    baseline: Scores | None
+    comparison: str
+
+
+class OptimizationResult(StructuredOutput):
+    plans: list[Community]
+    evaluations: int = Field(ge=0)
+
+
 class ReviewResult(BaseModel):
     checks: list[str]
     limitations: list[str]
@@ -124,6 +193,7 @@ class Task(BaseModel):
     user_requirement: str
     task_status: TaskStatus
     agent_steps: list[dict] = Field(default_factory=list)
+    tool_events: list[dict] = Field(default_factory=list)
     intermediate_results: dict = Field(default_factory=dict)
     final_report: str | None = None
     created_at: str

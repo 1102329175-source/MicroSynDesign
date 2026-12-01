@@ -1,4 +1,4 @@
-export type Status = "running" | "completed" | "failed" | "cancelled";
+export type Status = "running" | "completed" | "failed" | "cancelled" | "clarification";
 export type Scenario = "soil" | "water" | "general";
 export type Relation = "exchange" | "complement" | "competition" | "antagonism" | "unknown";
 export const scenarios: Record<Scenario, string> = { soil: "土壤养分转化", water: "水环境循环", general: "通用互补" };
@@ -9,10 +9,16 @@ export const relationColors: Record<Relation, string> = {
   exchange: "#0e9e90", complement: "#4d78d5", competition: "#d18947", antagonism: "#b83d66", unknown: "#99a9bb",
 };
 export const memberColors = ["#16a594", "#5777c4", "#80ba83", "#d6a661"];
-export const statuses: Record<Status, string> = { running: "运行中", completed: "已完成", failed: "执行失败", cancelled: "已中断" };
+export const statuses: Record<Status, string> = {
+  running: "运行中", completed: "已完成", failed: "执行失败", cancelled: "已中断", clarification: "待补充",
+};
 
 export interface Agent { agent: string; label: string; tool: string; description: string }
-export interface Step extends Agent { status: "running" | "completed"; detail: string; timestamp?: string }
+export interface Step extends Agent { status: "running" | "completed" | "failed"; detail: string; timestamp?: string }
+export interface WorkflowEvent {
+  task_id: string; agent_name: string; status: Status; timestamp: string; detail: string; event: string;
+}
+export interface ToolEvent extends WorkflowEvent { tool: string }
 export interface Paper { title: string; doi: string; url: string; year: string; source: string }
 export interface Strain {
   strain_id: string; name: string; taxonomy: string; source: string; role: string; scenario: Scenario;
@@ -35,8 +41,10 @@ export interface TaskSummary {
 }
 export interface Task extends TaskSummary {
   agent_steps: Step[]; final_report: string | null; reply: string | null;
+  tool_events?: ToolEvent[];
   intermediate_results: {
     plans?: Community[]; strains?: Strain[]; evaluations?: number; comparison?: string;
+    intent?: { selected_by: "rules" | "model" | "fallback" };
     literature?: { papers: Paper[]; retrieval: string };
   };
 }
@@ -51,11 +59,17 @@ export const timeLabel = (value: string) => new Intl.DateTimeFormat("zh-CN", {
   month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false,
 }).format(new Date(value));
 
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
 export async function api<T>(path: string, options?: RequestInit): Promise<T> {
   const response = await fetch("/api" + path, { cache: "no-store", ...options });
   if (!response.ok) {
     const body = await response.json().catch(() => ({})) as { detail?: unknown };
-    throw new Error(typeof body.detail === "string" ? body.detail : "服务请求失败，请检查本地服务并重试。");
+    throw new ApiError(typeof body.detail === "string" ? body.detail : "服务请求失败，请检查本地服务并重试。", response.status);
   }
   return response.json() as Promise<T>;
 }

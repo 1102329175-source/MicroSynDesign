@@ -87,6 +87,7 @@ small, .muted { color: var(--muted); }
 .tag.running { color: #285eaa; background: #e8f0ff; }
 .tag.failed { color: #a03b50; background: #fbeef0; }
 .tag.cancelled { color: #83692c; background: #fcf2db; }
+.tag.clarification { color: #835f16; background: #fff0cb; }
 .view { max-width: 1540px; margin: auto; padding: 25px clamp(16px, 3vw, 37px) 36px; }
 .panel { border: 1px solid var(--border); background: white; border-radius: var(--radius); min-width: 0; box-shadow: 0 2px 4px #13385204; }
 .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 16px 18px; border-bottom: 1px solid var(--border); }
@@ -214,6 +215,7 @@ summary { cursor: pointer; }
 .agent-list li > i { display: grid; place-items: center; width: 23px; height: 23px; background: #eff4f7; color: #6a7d8f; border-radius: 50%; flex: none; }
 .agent-list li.completed > i { background: #e3f6ee; color: #118372; }
 .agent-list li.running > i { background: #e8f0ff; color: #275fba; }
+.agent-list li.failed > i { background: #fbeef0; color: #a03b50; }
 .agent-list strong, .agent-list span { display: block; }
 .agent-list strong { font-size: .88rem; }
 .agent-list span { font-size: .82rem; color: var(--muted); overflow-wrap: anywhere; }

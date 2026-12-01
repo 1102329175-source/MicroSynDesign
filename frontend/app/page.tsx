@@ -88,7 +88,11 @@ export default function Page() {
     selectSession("");
   }
 
-  const chat = useSession(sessionId, refreshIndex);
+  const forgetSession = useCallback((id: string) => {
+    if (localStorage.getItem("microsyn-session") === id) localStorage.removeItem("microsyn-session");
+    setSessionId((current) => current === id ? "" : current);
+  }, []);
+  const chat = useSession(sessionId, refreshIndex, forgetSession);
   const tasks = chat.detail?.tasks ?? [];
   const current = tasks.find((task) => task.task_id === selectedTask) ?? tasks.at(-1);
   const plan = current?.intermediate_results.plans?.find((p) => p.community_id === planId) ?? current?.intermediate_results.plans?.[0];
@@ -113,7 +117,7 @@ export default function Page() {
   async function submit() {
     const text = draft.trim();
     if (!text || chat.running || chat.submitting) return;
-    const source = current?.task_status === "completed" ? current.task_id : undefined;
+    const source = current && ["completed", "clarification"].includes(current.task_status) ? current.task_id : undefined;
     if (await chat.submit(text, source, source ? plan?.community_id : undefined, createSession)) {
       setDraft("");
       setSelectedTask("");
@@ -144,7 +148,7 @@ export default function Page() {
         </button>) : <p>暂无历史会话</p>}
       </div>
       <div className="sidebar-foot"><div className="tile-icon muted-tile"><FlaskConical size={18} /></div>
-        <div><strong>本地科研工作区</strong><span>MicroSynDesign v0.1</span></div>
+        <div><strong>本地科研工作区</strong><span>MicroSynDesign v0.2</span></div>
       </div>
     </aside>
     <div className="main">

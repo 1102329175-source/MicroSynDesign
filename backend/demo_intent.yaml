@@ -1,0 +1,11 @@
+scene_terms:
+  soil: [土壤, 养分转化, soil]
+  water: [水环境, 水体, 水循环, water]
+  general: [通用, 互补模块, general]
+action_terms:
+  remove: [去掉, 移除, 排除, 删掉, 剔除, 拿掉, remove, exclude]
+  alternative: [另一个, 另外, 替代, alternative, 换一组]
+  explain: [为什么, 理由, 解释, why]
+preference_terms:
+  stability_first: [稳定, stability]
+  function_first: [功能优先, function first]

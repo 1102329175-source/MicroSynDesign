@@ -2,7 +2,9 @@ from itertools import combinations, permutations
 from math import isclose
 from typing import Protocol
 
-from backend.schemas import Community, Intent, Interaction, Member, Scores, Strain
+from backend.schemas import BaselineResult, Community, Intent, Interaction, Member, Scores, Strain
+from backend.simulation import SIMULATION
+from backend.tools.knowledge import query_strain
 
 SCENARIOS = {
     "soil": ("土壤养分转化", "模拟资源转化与回收"),
@@ -54,7 +56,7 @@ def predict_community_function(
     weighted_activity = sum(strain.activity * weight for strain, weight in zip(strains, weights))
     role_diversity = len({strain.role for strain in strains}) / len(strains)
     weight_by_id = {strain.strain_id: weight for strain, weight in zip(strains, weights)}
-    affinity = {"exchange": 1, "complement": 0.4, "competition": -0.7, "antagonism": -1, "unknown": 0}
+    affinity = SIMULATION.affinity
     interaction_values: dict[tuple[str, str], dict[str, float]] = {}
     for edge in network:
         pair = tuple(sorted((edge.source_strain, edge.target_strain)))
@@ -68,8 +70,10 @@ def predict_community_function(
         pair_mass += mass
     interaction_index = (1 + interaction_sum / pair_mass) / 2 if pair_mass else 0.5
     min_weight = min(weights) * len(weights)
-    function = 100 * (0.65 * weighted_activity + 0.25 * role_diversity + 0.1 * interaction_index)
-    stability = 100 * (0.5 * min_weight + 0.5 * interaction_index)
+    f, s = SIMULATION.function_weights, SIMULATION.stability_weights
+    function = 100 * (f["activity"] * weighted_activity + f["diversity"] * role_diversity
+                      + f["interaction"] * interaction_index)
+    stability = 100 * (s["minimum_weight"] * min_weight + s["interaction"] * interaction_index)
     overall = function * (1 - intent.stability_weight) + stability * intent.stability_weight
     return Scores(function=round(function, 2), stability=round(stability, 2), overall=round(overall, 2))
 
@@ -82,14 +86,9 @@ class SimulationScorer(Protocol):
 
 
 def weight_grid(size: int) -> list[tuple[float, ...]]:
-    partitions = {
-        2: [(5, 5), (6, 4), (7, 3)],
-        3: [(4, 3, 3), (4, 4, 2), (5, 3, 2)],
-        4: [(3, 3, 2, 2), (4, 2, 2, 2)],
-    }
     return [
-        tuple(part / 10 for part in option)
-        for option in sorted({option for p in partitions[size] for option in permutations(p)})
+        tuple(part / SIMULATION.grid_units for part in option)
+        for option in sorted({item for p in SIMULATION.grid_partitions[size] for item in permutations(p)})
     ]
 
 
@@ -129,6 +128,45 @@ def optimize_community(
         scores, weights = max(options, key=lambda item: (item[0].overall, item[0].stability))
         candidates.append(assemble(group, weights, edges, intent, scores))
     candidates.sort(key=lambda c: (-c.predicted_function.overall, -c.predicted_function.stability, c.community_id))
-    for index, community in enumerate(candidates[:3], start=1):
+    selected = candidates[:SIMULATION.result_limit]
+    for index, community in enumerate(selected, start=1):
         community.name = f"模拟方案 {index:02}"
-    return candidates[:3], evaluations
+    return selected, evaluations
+
+
+def evaluate_baseline(intent: Intent, pool: list[Strain], focus: Community | None) -> BaselineResult:
+    baseline = None
+    comparison = ""
+    if focus and intent.action == "remove" and focus.application_context == intent.scenario:
+        by_id = {s.strain_id: s for s in query_strain(intent.model_copy(update={"excluded": []}))}
+        prior = [m for m in focus.members if m.strain_id in by_id]
+        remaining = [m for m in prior if m.strain_id not in intent.excluded]
+        lost = [m.strain_id for m in prior if m.strain_id in intent.excluded]
+
+        def evaluate(members):
+            entities = [by_id[m.strain_id] for m in members]
+            total = sum(m.weight for m in members)
+            weights = tuple(m.weight / total for m in members)
+            return predict_community_function(entities, weights, analyze_metabolic_interaction(entities), intent)
+
+        if lost and remaining:
+            before, after = evaluate(prior), evaluate(remaining)
+            comparison = (
+                f"从所选模拟方案移除 {'、'.join(lost)} 后，按剩余权重重新归一化。"
+                f"规则功能分 {before.function:.2f} → {after.function:.2f}，"
+                f"稳定性指标 {before.stability:.2f} → {after.stability:.2f}。"
+                "下方方案按当前成员数重新枚举。"
+            )
+        elif lost:
+            comparison = "所选方案的成员均被排除，剩余方案无法评分。"
+    elif focus and intent.action == "explain":
+        roles = "、".join(f"{m.name}承担{m.role}" for m in focus.members)
+        comparison = f"所选方案包含 {roles}。{focus.design_rationale}相对权重来自规则综合分的网格搜索。"
+    elif focus and intent.action == "alternative":
+        comparison = "替代搜索排除了所选方案的完整成员组合，保留当前情景和约束。"
+
+    if len(pool) >= intent.member_count:
+        group = pool[:intent.member_count]
+        size = len(group)
+        baseline = predict_community_function(group, (1 / size,) * size, analyze_metabolic_interaction(group), intent)
+    return BaselineResult(baseline=baseline, comparison=comparison)

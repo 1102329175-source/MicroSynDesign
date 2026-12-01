@@ -1,20 +1,39 @@
 import os
 from pathlib import Path
 
-from dotenv import load_dotenv
+from dotenv import dotenv_values
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class Settings:
     def __init__(self, workspace: Path | None = None):
-        load_dotenv(ROOT / ".env")
-        self.workspace = ROOT / (workspace or Path(os.getenv("MICRO_WORKSPACE", "workspace")))
-        self.literature_online = os.getenv("MICRO_LITERATURE_ONLINE", "false").lower() == "true"
-        self.api_key = os.getenv("OPENAI_API_KEY", "").strip()
-        self.model = os.getenv("OPENAI_MODEL", "").strip()
-        self.base_url = os.getenv("OPENAI_BASE_URL", "").strip() or "https://api.openai.com/v1"
+        env = {**dotenv_values(ROOT / ".env"), **os.environ}
+
+        def value(key: str) -> str:
+            return (env.get(key) or "").strip()
+
+        self.workspace = ROOT / (workspace or Path(value("MICRO_WORKSPACE") or "workspace"))
+        legacy = bool(value("OPENAI_API_KEY") or value("OPENAI_MODEL"))
+        self.provider = value("LLM_PROVIDER") or (
+            "openai-compatible" if legacy and not value("DEEPSEEK_API_KEY") else "deepseek"
+        )
+        deepseek = self.provider == "deepseek"
+        compatible = self.provider in {"openai", "openai-compatible"}
+        self.api_key = value("LLM_API_KEY") or (
+            value("DEEPSEEK_API_KEY") if deepseek else value("OPENAI_API_KEY") if compatible else ""
+        )
+        self.model = value("LLM_MODEL") or (
+            "deepseek-flash" if deepseek else value("OPENAI_MODEL") if compatible else ""
+        )
+        self.base_url = value("LLM_BASE_URL") or (
+            "https://api.deepseek.com" if deepseek else
+            (value("OPENAI_BASE_URL") or "https://api.openai.com/v1") if compatible else ""
+        )
+        self.llm_timeout = float(value("LLM_TIMEOUT_SECONDS") or "45")
+        online = value("MICRO_LITERATURE_ONLINE").lower()
+        self.literature_online = self.mode == "model" if not online else online == "true"
 
     @property
     def mode(self):
-        return "model" if self.api_key and self.model else "demo"
+        return "model" if self.api_key and self.model and self.base_url and self.provider != "demo" else "demo"

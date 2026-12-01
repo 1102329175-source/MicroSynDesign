@@ -1,0 +1,64 @@
+# MicroSynDesign · 微群智设
+
+面向科研流程和竞赛演示的本地 Web 原型。DeepSeek 总控 Agent 将自然语言转成结构化需求。需要补充信息时，工作流暂停并发出澄清问题。完整需求触发文献与档案并行检索、互作分析、确定性评分和审核，最后生成 Markdown 报告。模拟实体、抽象接口、相对权重和规则分数均标为 **Simulation**。
+
+## Windows 一键启动
+
+已在 Python 3.12.13、uv 0.11.28、Node.js 24.14.0 和 npm 11.18.0 下验证。使用项目根目录运行以下命令。安装依赖时需要访问 Python 和 npm 包仓库。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\start.ps1
+```
+
+- 工作台 [http://127.0.0.1:3020](http://127.0.0.1:3020)
+- API 文档 [http://127.0.0.1:8020/docs](http://127.0.0.1:8020/docs)
+- 依赖已安装时可追加 `-SkipInstall`。保持启动终端运行，按 Ctrl+C 停止两个服务。
+- 日志在 `workspace/logs/`。SQLite 保存在 `workspace/`，每个已完成任务另存一份 Markdown 到 `workspace/reports/`。两个服务使用本机回环地址。
+
+## 演示案例
+
+在 AI 对话工作台选择土壤示例并发送。
+
+> 设计一个土壤养分转化的模拟群落，包含三个成员，希望兼顾功能互补和稳定性。
+
+在任务侧栏查看 Agent 状态，在对话中展开真实工具调用记录。使用 Demo 规则时，示例评估 240 个成员与权重组合，保留 3 个方案。第一方案由晨屿、岚桥、青砾组成，模拟权重为 40%、30%、30%，功能规则分 92.40，稳定性指标 95.00，综合分 94.22。
+
+1. 打开「互作网络」，切换「接口交换图」。点选节点或边检查规则，也可展开「节点与边列表」。
+2. 回到当前会话，依次发送“为什么选这几个成员？”“推荐另一个组合”“移除一个成员会怎样？”。收到澄清问题后回复所选成员的名称或 SIM 编号，系统会按同一历史方案计算移除对照。
+3. 在「设计报告中心」打开对应任务并下载 Markdown。在「菌株知识库」按名称、编号或角色搜索模拟档案。
+
+启动后可运行 HTTP 演示脚本。脚本向本地工作区写入一条演示会话和四次运行，并验证同源代理、SSE、追问与导出。
+
+```powershell
+uv run --locked python scripts/demo.py
+```
+
+## 可选配置
+
+将 `.env.example` 复制为根目录 `.env` 后按需修改，重启服务。无凭证时仍可运行 Demo，也可用 `LLM_PROVIDER=demo` 强制选择本地模式。
+
+- DeepSeek 使用 `LLM_PROVIDER=deepseek`、`LLM_BASE_URL=https://api.deepseek.com` 和 `LLM_MODEL=deepseek-flash`。将 Key 放在服务器环境变量 `LLM_API_KEY` 中，亦支持 `DEEPSEEK_API_KEY`。服务使用非思考模式，在后台记录调用状态和耗时。 [DeepSeek 工具调用文档](https://api-docs.deepseek.com/guides/tool_calls/)
+- 兼容旧的 `OPENAI_API_KEY`、`OPENAI_BASE_URL` 和 `OPENAI_MODEL`。接入其他兼容接口时，设置 `LLM_PROVIDER=openai-compatible` 并填写对应的 `LLM_*` 值。启用模型会将设计需求与必要的会话上下文发送给该服务商。
+- `MICRO_LITERATURE_ONLINE=true` 启用 Europe PMC 主题词与摘要元数据检索。留空时模型模式默认在线、Demo 默认使用本地书目。网络异常或无结果时保留回退记录。
+- `MICRO_WORKSPACE` 可为另一个本地数据目录。依赖锁文件由 uv 和 npm 管理。
+
+## 项目结构与验证
+
+| 路径 | 内容 |
+| --- | --- |
+| `backend/main.py` | FastAPI、后台任务、事件回放和报告下载 |
+| `backend/workflow.py` / `backend/agents.yaml` | LangGraph 图、节点输入输出、职责与工具配置 |
+| `backend/llm/` / `backend/agents/` | 模型流式客户端、JSON Schema、Agent 注册与工具调用 |
+| `backend/tools/` | 意图、资料检索、规则评分、组合优化和报告 |
+| `backend/simulation.yaml` | 可版本化的评分与权重网格 |
+| `frontend/` | Next.js 中文工作台、Cytoscape.js 网络、Markdown 预览 |
+| `data/demo/` / `data/knowledge/` | 模拟档案与方法书目 |
+| `tests/` / `scripts/demo.py` | 自动化测试及同源 HTTP 端到端演示 |
+
+```powershell
+uv run --locked pytest -q
+npm --prefix frontend run typecheck
+npm --prefix frontend run build
+```
+
+计算层提供 `SimulationScorer` 接口和规则版本 `simulation-v1`。分数用于演示比较。论文摘要中的观察属于原始研究对象。架构参考和依赖来源见 [第三方声明](THIRD_PARTY_NOTICES.md)。

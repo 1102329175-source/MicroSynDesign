@@ -36,7 +36,7 @@ def test_optimizer_rankings_and_constraints():
     assert optimize_community(strains[:1], [], intent, set()) == ([], 0)
 
 
-def send(client, session, text, focus=None, source=None):
+def send(client, session, text, focus=None, source=None, expected="completed"):
     submitted = client.post(f"/api/sessions/{session}/tasks", json={
         "user_requirement": text, "focus_community_id": focus, "source_task_id": source,
     })
@@ -45,7 +45,7 @@ def send(client, session, text, focus=None, source=None):
     stream = client.get(f"/api/tasks/{task_id}/events")
     assert "event: terminal" in stream.text
     task = client.get(f"/api/tasks/{task_id}").json()
-    assert task["task_status"] == "completed", task
+    assert task["task_status"] == expected, task
     return task, stream.text
 
 
@@ -56,9 +56,9 @@ def test_full_flow_and_restart(tmp_path, monkeypatch):
         assert client.get("/api/health").json()["simulation"]
         session = client.post("/api/sessions").json()["session_id"]
         task, stream = send(client, session, "土壤养分转化，三个成员且稳定")
-        assert [s["agent"] for s in task["agent_steps"] if s["status"] == "completed"] == [
-            "master", "literature", "strain", "interaction", "prediction", "optimization", "review",
-        ]
+        completed = [s["agent"] for s in task["agent_steps"] if s["status"] == "completed"]
+        assert completed[0] == "master" and set(completed[1:3]) == {"literature", "strain"}
+        assert completed[3:] == ["interaction", "prediction", "optimization", "review"]
         assert "event: delta" in stream
         initial = task["intermediate_results"]["plans"][0]
         task_id = task["task_id"]
@@ -97,15 +97,15 @@ def test_full_flow_and_restart(tmp_path, monkeypatch):
 
 def test_cancellation_and_validation(tmp_path, monkeypatch):
     import asyncio
-    from backend import workflow
+    from backend.tools import registry
 
     started = threading.Event()
 
-    async def slow_literature(_online):
+    async def slow_literature(_online, _keywords):
         started.set()
         await asyncio.Event().wait()
 
-    monkeypatch.setattr(workflow, "search_literature", slow_literature)
+    monkeypatch.setattr(registry, "search_literature", slow_literature)
     with TestClient(create_app(Settings(tmp_path))) as client:
         session = client.post("/api/sessions").json()["session_id"]
         path = f"/api/sessions/{session}/tasks"
@@ -119,3 +119,50 @@ def test_cancellation_and_validation(tmp_path, monkeypatch):
         terminal = json.loads(stream.split("event: terminal\ndata: ")[-1])
         assert terminal["status"] == "cancelled"
         assert client.get(f"/api/tasks/{task_id}/report").status_code == 404
+
+
+def test_clarification_stops_and_resumes_after_restart(tmp_path):
+    settings = Settings(tmp_path)
+    with TestClient(create_app(settings)) as client:
+        session = client.post("/api/sessions").json()["session_id"]
+        incomplete, sse = send(client, session, "希望四个成员，稳定性优先", expected="clarification")
+        assert incomplete["intermediate_results"]["design_request"]["member_count"] == 4
+        assert "event: clarification_required" in sse and "event: tool_started" not in sse
+        assert not incomplete["final_report"] and "水环境循环" in incomplete["reply"]
+    with TestClient(create_app(settings)) as client:
+        initial, _ = send(client, session, "水环境")
+        assert initial["intermediate_results"]["intent"]["member_count"] == 4
+        plan = initial["intermediate_results"]["plans"][0]
+        missing, sse = send(client, session, "移除一个成员会怎样？", expected="clarification")
+        assert "哪一个成员" in missing["reply"] and "（SIM-" in missing["reply"]
+        assert [step["agent"] for step in missing["agent_steps"]] == ["master", "master"]
+        assert plan["members"][-1]["strain_id"] not in missing["intermediate_results"]["design_request"]["excluded_strains"]
+        assert not missing["tool_events"] and "event: clarification_required" in sse
+        target = plan["members"][0]["strain_id"]
+        resolved, _ = send(client, session, f"就是 {target}")
+        assert resolved["intermediate_results"]["intent"]["excluded"] == [target]
+        assert resolved["source_task_id"] == initial["task_id"]
+        assert "重新归一化" in resolved["reply"]
+
+        first, second = (member["strain_id"] for member in plan["members"][:2])
+        choice, _ = send(client, session, f"移除{first}还是{second}？", source=initial["task_id"],
+                         expected="clarification")
+        assert not choice["intermediate_results"]["design_request"]["excluded_strains"]
+        negated, _ = send(client, session, f"不要移除{first}", source=initial["task_id"], expected="clarification")
+        assert not negated["intermediate_results"]["design_request"]["excluded_strains"]
+
+
+def test_failing_tool_emits_terminal_and_agent_failure(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from backend.tools.registry import TOOLS
+
+    def fail(_state, _args):
+        raise RuntimeError("test execution failure")
+
+    monkeypatch.setitem(TOOLS, "extract_strain_features", replace(TOOLS["extract_strain_features"], function=fail))
+    with TestClient(create_app(Settings(tmp_path))) as client:
+        session = client.post("/api/sessions").json()["session_id"]
+        task, sse = send(client, session, "土壤，三个成员", expected="failed")
+        assert "event: tool_failed" in sse and "event: agent_failed" in sse
+        assert "test execution failure" not in sse
+        assert task["agent_steps"][-1]["status"] == "failed"

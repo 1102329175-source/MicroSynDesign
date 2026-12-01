@@ -13,5 +13,4 @@ workspace/
 .vscode/
 /docs/
 /refs/
-*.md
-*.pdf
+/MicroSynDesign工作交接说明文档.md

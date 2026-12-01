@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api, post, type SessionDetail, type Step, type Task } from "@/lib/api";
+import { ApiError, api, post, type SessionDetail, type Step, type Task, type ToolEvent, type WorkflowEvent } from "@/lib/api";
 
-export function useSession(sessionId: string, refreshIndex: () => void) {
+export function useSession(sessionId: string, refreshIndex: () => void, forgetSession: (id: string) => void) {
   const [detail, setDetail] = useState<SessionDetail>();
   const [error, setError] = useState("");
   const [disconnected, setDisconnected] = useState(false);
@@ -23,9 +23,16 @@ export function useSession(sessionId: string, refreshIndex: () => void) {
           const unseen = current.tasks.filter((task) => !loaded.tasks.some((it) => it.task_id === task.task_id));
           return { ...loaded, tasks: [...loaded.tasks, ...unseen] };
         });
-      }).catch((reason: Error) => { if (!abort.signal.aborted) setError(reason.message); });
+      }).catch((reason: Error) => {
+        if (abort.signal.aborted) return;
+        if (reason instanceof ApiError && reason.status === 404) {
+          forgetSession(sessionId);
+          return;
+        }
+        setError(reason.message);
+      });
     return () => abort.abort();
-  }, [sessionId]);
+  }, [sessionId, forgetSession]);
 
   useEffect(() => {
     if (!running) return;
@@ -45,6 +52,24 @@ export function useSession(sessionId: string, refreshIndex: () => void) {
     });
     source.addEventListener("delta", (event: MessageEvent<string>) =>
       update((task) => ({ ...task, reply: (task.reply || "") + (JSON.parse(event.data) as { text: string }).text })));
+    source.addEventListener("agent_progress", (event: MessageEvent<string>) => {
+      const activity = JSON.parse(event.data) as WorkflowEvent;
+      update((task) => ({
+        ...task,
+        agent_steps: task.agent_steps.map((step) => step.agent === activity.agent_name && step.status === "running"
+          ? { ...step, detail: activity.detail } : step),
+      }));
+    });
+    function receiveTool(event: MessageEvent<string>) {
+      const activity = JSON.parse(event.data) as ToolEvent;
+      update((task) => {
+        const records = task.tool_events ?? [];
+        if (records.some((item) => item.timestamp === activity.timestamp && item.event === activity.event &&
+          item.agent_name === activity.agent_name && item.tool === activity.tool)) return task;
+        return { ...task, tool_events: [...records, activity] };
+      });
+    }
+    for (const name of ["tool_started", "tool_completed", "tool_failed"]) source.addEventListener(name, receiveTool);
     async function hydrate() {
       const task = await api<Task>("/tasks/" + running);
       if (alive && task.task_status !== "running") {

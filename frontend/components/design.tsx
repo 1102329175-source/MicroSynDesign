@@ -1,8 +1,8 @@
 import { useEffect, useRef } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { Bot, Check, Circle, FlaskConical, LoaderCircle, Network, PanelRight, Send, Square, UserRound } from "lucide-react";
-import { type Agent, type Community, type SessionDetail, type Task, examples, timeLabel } from "@/lib/api";
+import { Bot, Check, Circle, CircleAlert, FlaskConical, LoaderCircle, Network, PanelRight, Send, Square, UserRound } from "lucide-react";
+import { type Agent, type Community, type SessionDetail, type Task, examples, statuses, timeLabel } from "@/lib/api";
 import { Status } from "./dashboard";
 import { Composition, Simulation } from "./visuals";
 
@@ -11,6 +11,21 @@ export function Markdown({ children }: { children: string }) {
     components={{ a: ({ children, href }) => <a href={href} target="_blank" rel="noreferrer">{children}</a> }}>
     {children}
   </ReactMarkdown></div>;
+}
+
+function ToolLog({ task, agents }: { task: Task; agents: Agent[] }) {
+  const tools = task.tool_events ?? [];
+  const steps = task.agent_steps.filter((step) => step.status === "completed");
+  if (!tools.length && !steps.length) return null;
+  const latest = [...new Map(tools.map((tool) => [tool.agent_name + "/" + tool.tool, tool])).values()];
+  return <details className="tool-log" open={task.task_status === "running" ? true : undefined}>
+    <summary>工具调用记录 · {latest.length || steps.length} 项</summary>
+    <ul>{latest.length ? latest.map((tool) =>
+      <li key={tool.agent_name + "/" + tool.tool}><code>{tool.tool}</code>
+        <span>{agents.find((agent) => agent.agent === tool.agent_name)?.label ?? tool.agent_name} · {statuses[tool.status]}</span>
+        <span>{tool.detail}</span></li>
+    ) : steps.map((step) => <li key={step.agent}><code>{step.tool}</code><span>{step.detail}</span></li>)}</ul>
+  </details>;
 }
 
 interface Props {
@@ -52,9 +67,8 @@ export function Design(props: Props) {
                 {task.task_status === "running" && !task.reply && <p className="agent-progress"><LoaderCircle className="spin" size={16} />
                   {task.agent_steps.at(-1)?.detail || "正在启动工作流…"}</p>}
                 {task.error && <p className="error-text">{task.error}</p>}
-                {!!task.agent_steps.length && <details className="tool-log"><summary>工具调用记录 · {task.agent_steps.filter((s) => s.status === "completed").length} 项</summary>
-                  <ul>{task.agent_steps.filter((s) => s.status === "completed").map((s) => <li key={s.agent}><code>{s.tool}</code><span>{s.detail}</span></li>)}</ul>
-                </details>}
+                {task.intermediate_results.intent?.selected_by === "fallback" && <p className="muted">本轮已使用本地规则回退。</p>}
+                <ToolLog task={task} agents={props.agents} />
                 <button className="text-button" onClick={() => props.onSelect(task)}>在侧栏查看此任务</button>
               </div>
             </div>
@@ -71,7 +85,8 @@ export function Design(props: Props) {
           </div>}
           <form onSubmit={(event) => { event.preventDefault(); props.onSubmit(); }}>
             <label className="sr-only" htmlFor="requirement">设计需求</label>
-            <textarea id="requirement" placeholder="输入设计需求或追问…" maxLength={2400} value={props.draft}
+            <textarea id="requirement" placeholder={props.active?.task_status === "clarification" ?
+              "补充上面的澄清问题…" : "输入设计需求或追问…"} maxLength={2400} value={props.draft}
               onChange={(event) => props.changeDraft(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -94,6 +109,7 @@ export function Design(props: Props) {
             const stopped = state?.status === "running" && props.active?.task_status !== "running";
             return <li key={agent.agent} className={stopped ? "" : state?.status || ""}>
               <i>{state?.status === "completed" ? <Check size={14} /> :
+                state?.status === "failed" ? <CircleAlert size={14} /> :
                 state?.status === "running" && !stopped ? <LoaderCircle className="spin" size={15} /> : <Circle size={12} />}</i>
               <div><strong>{agent.label}</strong><span>{stopped ? "任务已停止" : state?.detail ?? agent.description}</span></div>
             </li>;

@@ -1,0 +1,24 @@
+version: simulation-v1
+function_weights:
+  activity: 0.65
+  diversity: 0.25
+  interaction: 0.10
+stability_weights:
+  minimum_weight: 0.50
+  interaction: 0.50
+affinity:
+  exchange: 1
+  complement: 0.4
+  competition: -0.7
+  antagonism: -1
+  unknown: 0
+preferences:
+  balanced: 0.45
+  stability_first: 0.70
+  function_first: 0.25
+grid_units: 10
+grid_partitions:
+  2: [[5, 5], [6, 4], [7, 3]]
+  3: [[4, 3, 3], [4, 4, 2], [5, 3, 2]]
+  4: [[3, 3, 2, 2], [4, 2, 2, 2]]
+result_limit: 3
