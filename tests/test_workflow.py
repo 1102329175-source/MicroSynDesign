@@ -1,0 +1,121 @@
+import json
+import threading
+
+import pytest
+from fastapi.testclient import TestClient
+
+from backend.config import Settings
+from backend.main import create_app
+from backend.schemas import Intent
+from backend.tools.computation import analyze_metabolic_interaction, optimize_community, predict_community_function
+from backend.tools.knowledge import catalog, query_strain
+
+
+def test_simulated_edge_direction_and_evidence():
+    edges = analyze_metabolic_interaction(list(catalog()[:4]))
+    assert any((e.source_strain, e.target_strain, e.metabolite) == ("SIM-001", "SIM-002", "B") for e in edges)
+    assert any(e.interaction_type == "competition" for e in edges)
+    assert all(e.evidence_level == "simulation" and e.confidence is None for e in edges)
+
+
+def test_optimizer_rankings_and_constraints():
+    intent = Intent(scenario="soil", excluded=["SIM-003"])
+    strains = query_strain(intent)
+    edges = analyze_metabolic_interaction(strains)
+    plans, evaluated = optimize_community(strains, edges, intent, set())
+    assert evaluated > 0
+    assert len({p.community_id for p in plans}) == 3
+    assert [p.predicted_function.overall for p in plans] == sorted(
+        (p.predicted_function.overall for p in plans), reverse=True
+    )
+    for plan in plans:
+        assert sum(m.weight for m in plan.members) == pytest.approx(1)
+        assert "SIM-003" not in {m.strain_id for m in plan.members}
+    with pytest.raises(ValueError):
+        predict_community_function(strains[:2], (0.7, 0.7), edges, intent)
+    assert optimize_community(strains[:1], [], intent, set()) == ([], 0)
+
+
+def send(client, session, text, focus=None, source=None):
+    submitted = client.post(f"/api/sessions/{session}/tasks", json={
+        "user_requirement": text, "focus_community_id": focus, "source_task_id": source,
+    })
+    assert submitted.status_code == 202
+    task_id = submitted.json()["task_id"]
+    stream = client.get(f"/api/tasks/{task_id}/events")
+    assert "event: terminal" in stream.text
+    task = client.get(f"/api/tasks/{task_id}").json()
+    assert task["task_status"] == "completed", task
+    return task, stream.text
+
+
+def test_full_flow_and_restart(tmp_path, monkeypatch):
+    monkeypatch.setenv("MICRO_LITERATURE_ONLINE", "false")
+    settings = Settings(tmp_path)
+    with TestClient(create_app(settings)) as client:
+        assert client.get("/api/health").json()["simulation"]
+        session = client.post("/api/sessions").json()["session_id"]
+        task, stream = send(client, session, "土壤养分转化，三个成员且稳定")
+        assert [s["agent"] for s in task["agent_steps"] if s["status"] == "completed"] == [
+            "master", "literature", "strain", "interaction", "prediction", "optimization", "review",
+        ]
+        assert "event: delta" in stream
+        initial = task["intermediate_results"]["plans"][0]
+        task_id = task["task_id"]
+        report = client.get(f"/api/tasks/{task_id}/report")
+        assert "attachment" in report.headers["content-disposition"]
+        assert "Simulation" in report.text and "## 不确定性" in report.text
+        assert (tmp_path / "reports" / f"{task_id}.md").read_text(encoding="utf-8") == report.text
+        assert (tmp_path / "checkpoints.sqlite3").stat().st_size > 0
+        last_id = [line[4:] for line in stream.splitlines() if line.startswith("id: ")][-1]
+        assert "event:" not in client.get(f"/api/tasks/{task_id}/events?after={last_id}").text
+
+        explained, _ = send(client, session, "为什么选这几个成员？", initial["community_id"])
+        assert all(member["name"] in explained["reply"] for member in initial["members"])
+        alternate, _ = send(client, session, "推荐另一个组合")
+        alternate_plan = alternate["intermediate_results"]["plans"][0]
+        assert alternate_plan["community_id"] != initial["community_id"]
+        member = alternate_plan["members"][0]["strain_id"]
+        removed, _ = send(client, session, f"去掉{member}会怎样？")
+        assert "重新归一化" in removed["reply"]
+        assert member in removed["intermediate_results"]["intent"]["excluded"]
+        assert all(
+            member not in {m["strain_id"] for m in plan["members"]}
+            for plan in removed["intermediate_results"]["plans"]
+        )
+        historic, _ = send(client, session, "为什么选这几个成员？", initial["community_id"], task_id)
+        assert historic["intermediate_results"]["intent"]["excluded"] == []
+        assert historic["source_task_id"] == task_id and task_id in historic["final_report"]
+        another = client.post("/api/sessions").json()["session_id"]
+        assert client.post(f"/api/sessions/{another}/tasks", json={
+            "user_requirement": "解释", "source_task_id": task_id,
+        }).status_code == 409
+    with TestClient(create_app(settings)) as restarted:
+        assert len(restarted.get(f"/api/sessions/{session}").json()["tasks"]) == 5
+        assert len(restarted.get("/api/reports").json()) == 5
+
+
+def test_cancellation_and_validation(tmp_path, monkeypatch):
+    import asyncio
+    from backend import workflow
+
+    started = threading.Event()
+
+    async def slow_literature(_online):
+        started.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(workflow, "search_literature", slow_literature)
+    with TestClient(create_app(Settings(tmp_path))) as client:
+        session = client.post("/api/sessions").json()["session_id"]
+        path = f"/api/sessions/{session}/tasks"
+        assert client.post(path, json={"user_requirement": "   "}).status_code == 422
+        task = client.post(path, json={"user_requirement": "通用互补"}).json()
+        assert started.wait(5)
+        assert client.post(path, json={"user_requirement": "通用互补"}).status_code == 409
+        task_id = task["task_id"]
+        assert client.post(f"/api/tasks/{task_id}/cancel").json()["task_status"] == "cancelled"
+        stream = client.get(f"/api/tasks/{task_id}/events").text
+        terminal = json.loads(stream.split("event: terminal\ndata: ")[-1])
+        assert terminal["status"] == "cancelled"
+        assert client.get(f"/api/tasks/{task_id}/report").status_code == 404

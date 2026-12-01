@@ -1,0 +1,28 @@
+master:
+  label: 总控智能体
+  tool: interpret_requirement
+  description: 理解需求、识别演示情景与多轮约束
+literature:
+  label: 文献研究智能体
+  tool: search_literature
+  description: 查找并保留方法背景书目与来源
+strain:
+  label: 菌株分析智能体
+  tool: query_strain + extract_strain_features
+  description: 读取模拟档案并提取角色与抽象接口
+interaction:
+  label: 互作分析智能体
+  tool: analyze_metabolic_interaction
+  description: 检查抽象接口匹配与共同输入
+prediction:
+  label: 群落评分智能体
+  tool: predict_community_function
+  description: 建立可复算的评分基线
+optimization:
+  label: 组合优化智能体
+  tool: optimize_community
+  description: 枚举模拟组合与相对权重
+review:
+  label: 科研审核智能体
+  tool: review + generate_design_report
+  description: 检查证据、边端点和权重，生成报告

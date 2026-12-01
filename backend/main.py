@@ -1,0 +1,225 @@
+import asyncio
+import logging
+import sqlite3
+from contextlib import asynccontextmanager
+from typing import Annotated
+
+from fastapi import FastAPI, Header, HTTPException, Query
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import Response, StreamingResponse
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+
+from backend.config import Settings
+from backend.schemas import Community, Intent, Task, TaskInput
+from backend.store import Store
+from backend.tools.knowledge import bibliography, catalog
+from backend.workflow import AGENTS, DesignState, build_graph
+
+logger = logging.getLogger(__name__)
+
+
+def preview(task: Task):
+    return task.model_dump(exclude={"final_report", "intermediate_results", "reply", "agent_steps"})
+
+
+def create_app(settings: Settings | None = None):
+    settings = settings or Settings()
+    workers: dict[str, asyncio.Task] = {}
+
+    @asynccontextmanager
+    async def lifespan(app):
+        app.state.store = Store(settings.workspace)
+        async with AsyncSqliteSaver.from_conn_string(
+            str(settings.workspace / "checkpoints.sqlite3")
+        ) as saver:
+            app.state.graph = build_graph(settings, saver)
+            try:
+                yield
+            finally:
+                for worker in list(workers.values()):
+                    worker.cancel()
+                await asyncio.gather(*list(workers.values()), return_exceptions=True)
+
+    app = FastAPI(title="MicroSynDesign", version="0.1.0", lifespan=lifespan)
+
+    def store() -> Store:
+        return app.state.store
+
+    def require_task(task_id: str) -> Task:
+        task = store().get_task(task_id)
+        if not task:
+            raise HTTPException(404, "找不到该任务")
+        return task
+
+    def require_session(session_id: str):
+        session = store().get_session(session_id)
+        if not session:
+            raise HTTPException(404, "找不到该会话")
+        return session
+
+    async def run(task: Task, request: TaskInput, previous: Task | None):
+        db = store()
+        try:
+            inputs: DesignState = {"task_id": task.task_id, "requirement": request.user_requirement}
+            if previous:
+                inputs["source_task_id"] = previous.task_id
+                results = previous.intermediate_results
+                inputs["previous_intent"] = Intent.model_validate(results["intent"])
+                plans = results.get("plans", [])
+                plan = next(
+                    (p for p in plans if p["community_id"] == request.focus_community_id),
+                    plans[0] if plans else None,
+                )
+                inputs["focus"] = Community.model_validate(plan) if plan else None
+            final = {}
+            async for channel, value in app.state.graph.astream(
+                inputs, {"configurable": {"thread_id": task.task_id}},
+                stream_mode=["custom", "values"],
+            ):
+                if channel == "custom":
+                    db.append(task.task_id, "step", value)
+                else:
+                    final = value
+            for paragraph in final["reply"].split("\n\n"):
+                db.append(task.task_id, "delta", {"text": paragraph + "\n\n"})
+                await asyncio.sleep(0)
+            keys = ("intent", "literature", "strains", "features", "interactions",
+                    "baseline", "comparison", "plans", "evaluations", "audit")
+            intermediate = {key: jsonable_encoder(final[key]) for key in keys}
+            path = db.reports / f"{task.task_id}.md"
+            temporary = path.with_suffix(".tmp")
+            temporary.write_text(final["report"], encoding="utf-8")
+            temporary.replace(path)
+            db.finish(
+                task.task_id, "completed", intermediate_results=intermediate,
+                final_report=final["report"], reply=final["reply"],
+            )
+        except asyncio.CancelledError:
+            db.finish(task.task_id, "cancelled", error="任务已中断")
+            raise
+        except Exception:
+            logger.exception("Design workflow failed for %s", task.task_id)
+            db.finish(task.task_id, "failed", error="工作流执行失败。可重新提交并查看服务端日志。")
+
+    @app.get("/api/health")
+    async def health():
+        return {"status": "ok", "mode": settings.mode, "simulation": True}
+
+    @app.get("/api/overview")
+    async def overview():
+        tasks = store().list_tasks()
+        recent_plan = None
+        for task in tasks:
+            plans = task.intermediate_results.get("plans", [])
+            if plans:
+                recent_plan = {"task_id": task.task_id, "plan": plans[0]}
+                break
+        return {
+            "mode": settings.mode, "literature_online": settings.literature_online, "simulation": True,
+            "agents": [{"agent": key, **config.model_dump()} for key, config in AGENTS.items()],
+            "counts": {"strains": len(catalog()), "papers": len(bibliography()),
+                       "tasks": len(tasks), "reports": sum(t.task_status == "completed" for t in tasks)},
+            "recent": [preview(t) for t in tasks[:6]],
+            "recent_plan": recent_plan,
+        }
+
+    @app.get("/api/strains")
+    async def list_strains():
+        return catalog()
+
+    @app.get("/api/literature")
+    async def list_papers():
+        return bibliography()
+
+    @app.get("/api/sessions")
+    async def list_sessions():
+        return store().list_sessions()
+
+    @app.post("/api/sessions", status_code=201)
+    async def new_session():
+        return store().create_session()
+
+    @app.get("/api/sessions/{session_id}")
+    async def get_session(session_id: str):
+        session = require_session(session_id)
+        return {**session, "tasks": list(reversed(store().list_tasks(session_id)))}
+
+    @app.get("/api/reports")
+    async def reports():
+        return [preview(t) for t in store().list_tasks(status="completed")]
+
+    @app.get("/api/tasks/{task_id}")
+    async def get_task(task_id: str):
+        return require_task(task_id)
+
+    @app.post("/api/sessions/{session_id}/tasks", status_code=202)
+    async def submit(session_id: str, request: TaskInput):
+        require_session(session_id)
+        db = store()
+        if request.source_task_id:
+            previous = require_task(request.source_task_id)
+            if previous.session_id != session_id or previous.task_status != "completed":
+                raise HTTPException(409, "追问来源必须是本会话中的已完成任务")
+        else:
+            previous = next(iter(db.list_tasks(session_id, "completed")), None)
+        try:
+            task = db.start(session_id, request.user_requirement, settings.mode, previous.task_id if previous else None)
+        except sqlite3.IntegrityError as exc:
+            raise HTTPException(409, "此会话已有正在运行的任务") from exc
+        worker = asyncio.create_task(run(task, request, previous))
+        workers[task.task_id] = worker
+        worker.add_done_callback(lambda _: workers.pop(task.task_id, None))
+        return task
+
+    @app.post("/api/tasks/{task_id}/cancel")
+    async def cancel(task_id: str):
+        task = require_task(task_id)
+        if task.task_status == "running":
+            task = store().finish(task_id, "cancelled", error="任务已中断")
+            worker = workers.get(task_id)
+            if worker:
+                worker.cancel()
+        return task
+
+    @app.get("/api/tasks/{task_id}/report")
+    async def export_report(task_id: str):
+        task = require_task(task_id)
+        if not task.final_report:
+            raise HTTPException(404, "该任务尚无报告")
+        return Response(
+            task.final_report, media_type="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="MicroSynDesign-{task_id}.md"'},
+        )
+
+    @app.get("/api/tasks/{task_id}/events")
+    async def stream_events(
+        task_id: str, after: Annotated[int, Query(ge=0)] = 0,
+        last_event_id: Annotated[int | None, Header()] = None,
+    ):
+        require_task(task_id)
+
+        async def events():
+            cursor = max(after, last_event_id or 0)
+            yield ": connected\n\n"
+            idle = 0
+            while True:
+                task = store().get_task(task_id)
+                for cursor, kind, payload in store().replay(task_id, cursor):
+                    yield f"id: {cursor}\nevent: {kind}\ndata: {payload}\n\n"
+                    if kind == "terminal":
+                        return
+                if task and task.task_status != "running":
+                    return
+                await asyncio.sleep(0.1)
+                idle += 1
+                if idle % 100 == 0:
+                    yield ": heartbeat\n\n"
+
+        return StreamingResponse(events(), media_type="text/event-stream", headers={
+            "Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no",
+        })
+
+    return app
+
+
+app = create_app()

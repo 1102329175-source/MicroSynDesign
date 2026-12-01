@@ -1,0 +1,266 @@
+[
+  {
+    "strain_id": "SIM-001",
+    "name": "晨屿",
+    "role": "转化模块",
+    "taxonomy": "虚构分类 / 转化模块",
+    "source": "仓库内置模拟样本 v1",
+    "scenario": "soil",
+    "activity": 0.94,
+    "functions": [
+      "转化模块",
+      "抽象接口交换"
+    ],
+    "metabolic_features": {
+      "consumes": [
+        "A"
+      ],
+      "produces": [
+        "B"
+      ]
+    },
+    "pathways": [
+      "A → B"
+    ],
+    "literature_refs": [],
+    "evidence_level": "simulation"
+  },
+  {
+    "strain_id": "SIM-002",
+    "name": "岚桥",
+    "role": "接口中继",
+    "taxonomy": "虚构分类 / 接口中继",
+    "source": "仓库内置模拟样本 v1",
+    "scenario": "soil",
+    "activity": 0.82,
+    "functions": [
+      "接口中继",
+      "抽象接口交换"
+    ],
+    "metabolic_features": {
+      "consumes": [
+        "B"
+      ],
+      "produces": [
+        "C"
+      ]
+    },
+    "pathways": [
+      "B → C"
+    ],
+    "literature_refs": [],
+    "evidence_level": "simulation"
+  },
+  {
+    "strain_id": "SIM-003",
+    "name": "青砾",
+    "role": "资源回收",
+    "taxonomy": "虚构分类 / 资源回收",
+    "source": "仓库内置模拟样本 v1",
+    "scenario": "soil",
+    "activity": 0.87,
+    "functions": [
+      "资源回收",
+      "抽象接口交换"
+    ],
+    "metabolic_features": {
+      "consumes": [
+        "C"
+      ],
+      "produces": [
+        "A"
+      ]
+    },
+    "pathways": [
+      "C → A"
+    ],
+    "literature_refs": [],
+    "evidence_level": "simulation"
+  },
+  {
+    "strain_id": "SIM-004",
+    "name": "苔原",
+    "role": "缓冲模块",
+    "taxonomy": "虚构分类 / 缓冲模块",
+    "source": "仓库内置模拟样本 v1",
+    "scenario": "soil",
+    "activity": 0.71,
+    "functions": [
+      "缓冲模块",
+      "抽象接口交换"
+    ],
+    "metabolic_features": {
+      "consumes": [
+        "A",
+        "D"
+      ],
+      "produces": [
+        "C"
+      ]
+    },
+    "pathways": [
+      "A / D → C"
+    ],
+    "literature_refs": [],
+    "evidence_level": "simulation"
+  },
+  {
+    "strain_id": "SIM-005",
+    "name": "澄湾",
+    "role": "循环模块",
+    "taxonomy": "虚构分类 / 循环模块",
+    "source": "仓库内置模拟样本 v1",
+    "scenario": "water",
+    "activity": 0.9,
+    "functions": [
+      "循环模块",
+      "抽象接口交换"
+    ],
+    "metabolic_features": {
+      "consumes": [
+        "E"
+      ],
+      "produces": [
+        "F"
+      ]
+    },
+    "pathways": [
+      "E → F"
+    ],
+    "literature_refs": [],
+    "evidence_level": "simulation"
+  },
+  {
+    "strain_id": "SIM-006",
+    "name": "涟汐",
+    "role": "接口中继",
+    "taxonomy": "虚构分类 / 接口中继",
+    "source": "仓库内置模拟样本 v1",
+    "scenario": "water",
+    "activity": 0.85,
+    "functions": [
+      "接口中继",
+      "抽象接口交换"
+    ],
+    "metabolic_features": {
+      "consumes": [
+        "F"
+      ],
+      "produces": [
+        "G"
+      ]
+    },
+    "pathways": [
+      "F → G"
+    ],
+    "literature_refs": [],
+    "evidence_level": "simulation"
+  },
+  {
+    "strain_id": "SIM-007",
+    "name": "汀兰",
+    "role": "资源回收",
+    "taxonomy": "虚构分类 / 资源回收",
+    "source": "仓库内置模拟样本 v1",
+    "scenario": "water",
+    "activity": 0.92,
+    "functions": [
+      "资源回收",
+      "抽象接口交换"
+    ],
+    "metabolic_features": {
+      "consumes": [
+        "G"
+      ],
+      "produces": [
+        "E"
+      ]
+    },
+    "pathways": [
+      "G → E"
+    ],
+    "literature_refs": [],
+    "evidence_level": "simulation"
+  },
+  {
+    "strain_id": "SIM-008",
+    "name": "浅礁",
+    "role": "缓冲模块",
+    "taxonomy": "虚构分类 / 缓冲模块",
+    "source": "仓库内置模拟样本 v1",
+    "scenario": "water",
+    "activity": 0.72,
+    "functions": [
+      "缓冲模块",
+      "抽象接口交换"
+    ],
+    "metabolic_features": {
+      "consumes": [
+        "E",
+        "H"
+      ],
+      "produces": [
+        "G"
+      ]
+    },
+    "pathways": [
+      "E / H → G"
+    ],
+    "literature_refs": [],
+    "evidence_level": "simulation"
+  },
+  {
+    "strain_id": "SIM-009",
+    "name": "星舟",
+    "role": "共享模块",
+    "taxonomy": "虚构分类 / 共享模块",
+    "source": "仓库内置模拟样本 v1",
+    "scenario": "general",
+    "activity": 0.66,
+    "functions": [
+      "共享模块",
+      "抽象接口交换"
+    ],
+    "metabolic_features": {
+      "consumes": [
+        "B",
+        "G"
+      ],
+      "produces": [
+        "D"
+      ]
+    },
+    "pathways": [
+      "B / G → D"
+    ],
+    "literature_refs": [],
+    "evidence_level": "simulation"
+  },
+  {
+    "strain_id": "SIM-010",
+    "name": "云帆",
+    "role": "互补模块",
+    "taxonomy": "虚构分类 / 互补模块",
+    "source": "仓库内置模拟样本 v1",
+    "scenario": "general",
+    "activity": 0.74,
+    "functions": [
+      "互补模块",
+      "抽象接口交换"
+    ],
+    "metabolic_features": {
+      "consumes": [
+        "C",
+        "F"
+      ],
+      "produces": [
+        "H"
+      ]
+    },
+    "pathways": [
+      "C / F → H"
+    ],
+    "literature_refs": [],
+    "evidence_level": "simulation"
+  }
+]

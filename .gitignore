@@ -1,0 +1,17 @@
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+.pytest_cache/
+node_modules/
+.next/
+*.tsbuildinfo
+next-env.d.ts
+workspace/
+.cache/
+.vscode/
+/docs/
+/refs/
+*.md
+*.pdf
