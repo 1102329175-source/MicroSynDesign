@@ -266,9 +266,11 @@ function StrainLibrary({ requested, clear, showBibliography }: { requested: stri
       </section>
     </div>
     {showBibliography && <section className="panel bibliography">
-      <div className="panel-head"><div><BookOpen size={19} /><h2>公开方法背景</h2></div><span className="tag">文献元数据</span></div>
+      <div className="panel-head"><div><BookOpen size={19} /><h2>公开方法背景</h2></div></div>
       <ul>{papers.map((paper) => <li key={paper.doi}><a href={paper.url} target="_blank" rel="noreferrer">{paper.title}</a>
-        <span>{paper.year} · {paper.doi}</span></li>)}</ul>
+        <span>{paper.year} · {paper.publication || paper.source} · {paper.doi}
+          {paper.verification && <> · <a href={paper.verification.abstract_url} target="_blank" rel="noreferrer">摘要核对记录</a></>}
+        </span></li>)}</ul>
     </section>}
   </div>;
 }

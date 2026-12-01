@@ -48,7 +48,7 @@ def create_app(settings: Settings | None = None):
                     worker.cancel()
                 await asyncio.gather(*list(workers.values()), return_exceptions=True)
 
-    app = FastAPI(title="MicroSynDesign", version="0.3.0", lifespan=lifespan)
+    app = FastAPI(title="MicroSynDesign", version="0.4.0", lifespan=lifespan)
 
     def store() -> Store:
         return app.state.store
@@ -108,7 +108,7 @@ def create_app(settings: Settings | None = None):
             keys = ("design_request", "decision_source", "agent_plan", "execution_plan", "intent", "literature", "strains", "features",
                     "candidates", "interactions", "interaction_explanation", "baseline", "comparison",
                     "plans", "evaluations", "audit", "audit_emphasis", "scoring_version",
-                    "scoring_config", "sensitivity", "removal_comparison")
+                    "scoring_config", "sensitivity", "removal_comparison", "search_range")
             intermediate = {key: jsonable_encoder(final[key]) for key in keys if key in final}
             if final["design_request"].needs_clarification:
                 focus = inputs.get("focus")
@@ -140,6 +140,7 @@ def create_app(settings: Settings | None = None):
             "status": "ok", "mode": settings.mode, "simulation": True,
             "provider": settings.provider if settings.mode == "model" else None,
             "model": settings.model if settings.mode == "model" else None,
+            "scoring_profile": settings.scoring_profile,
         }
 
     @app.get("/api/overview")

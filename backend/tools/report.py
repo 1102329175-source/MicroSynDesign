@@ -2,7 +2,7 @@ from html import escape
 from urllib.parse import unquote, urlparse
 
 from backend.schemas import Candidate, Community, DesignRequest, Intent, Interaction, LiteratureResult, RemovalComparison, ReviewResult, Strain
-from backend.simulation import SIMULATION
+from backend.simulation import SimulationConfig
 from backend.tools.computation import RELATIONS, SCENARIOS, score_from_inputs, scoring_inputs
 from backend.tools.knowledge import bibliography, catalog
 
@@ -32,6 +32,7 @@ def review(
     pool: list[Strain], plans: list[Community], literature: LiteratureResult,
     network: list[Interaction], intent: Intent,
     focus: Community | None = None, removal: RemovalComparison | None = None,
+    *, config: SimulationConfig | None,
 ) -> ReviewResult:
     validate_literature(literature)
     known = {strain.strain_id: strain for strain in catalog()}
@@ -78,17 +79,17 @@ def review(
         if actual != expected or len(actual) != len(plan.interaction_network):
             raise ValueError("互作网络与确定性工具结果不一致")
         values = plan.score_inputs
-        if intent.action != "explain" and (values is None or values.version != SIMULATION.version):
+        if intent.action != "explain" and (config is None or values is None or values.version != config.version):
             raise ValueError("当前方案缺少有效版本的评分输入")
-        if values and values.version == SIMULATION.version:
+        if values and config:
             expected_inputs = scoring_inputs(
                 [by_id[member.strain_id] for member in plan.members],
                 tuple(member.weight for member in plan.members),
                 plan.interaction_network,
                 intent.model_copy(update={"stability_weight": values.stability_weight})
-                if intent.action == "explain" else intent,
+                if intent.action == "explain" else intent, config,
             )
-            if values != expected_inputs or plan.predicted_function != score_from_inputs(values):
+            if values != expected_inputs or plan.predicted_function != score_from_inputs(values, config):
                 raise ValueError("评分或输入与规则不一致")
     return ReviewResult(
         checks=[
@@ -113,7 +114,7 @@ def generate_design_report(
     literature: LiteratureResult, audit: ReviewResult, evaluations: int, comparison: str,
     source_task_id: str | None, candidates: list[Candidate], interaction_explanation: str,
     request: DesignRequest | None, scoring_config: dict, sensitivity: dict,
-    removal: RemovalComparison | None,
+    removal: RemovalComparison | None, search_range: dict | None,
 ) -> str:
     function, stability = scoring_config.get("function_weights", {}), scoring_config.get("stability_weights", {})
     reasons = {candidate.strain.strain_id: candidate.reason + (" · 重点检查" if candidate.prioritized else "")
@@ -143,6 +144,12 @@ def generate_design_report(
             f"- 稳定性指标由最小成员权重的归一化值（{stability['minimum_weight']:.0%}）"
             f"和抽象互作指数（{stability['interaction']:.0%}）组成。",
             "- 综合分按输入的稳定性权重加权。互作指数基于各成员对的相对权重乘积与规则边评分。",
+        ]
+    if search_range:
+        parts += [
+            f"搜索范围为 {search_range['candidate_count']} 位候选、{search_range['member_count']} 位成员、"
+            f"每组合 {search_range['grid_size']} 个网格权重，最多保留 {search_range['result_limit']} 个方案。",
+            "原组合排除：" + ("、".join(search_range["avoid_members"]) or "无"),
         ]
     if interaction_explanation:
         parts += ["## 候选池互作解读", interaction_explanation]
@@ -187,8 +194,10 @@ def generate_design_report(
         *(["检索主题为 " + "、".join(literature.keywords) + "。"] if literature.keywords else []),
         *([f"检索降级原因记录为 {literature.retrieval_issue}。"] if literature.retrieval_issue else []),
         *[f"- [{p.title.replace('[', '(').replace(']', ')')}]({p.url}) · {p.year} · {p.source}"
+          + (f" · {p.publication}" if p.publication else "")
           + (" · 重点资料" if index in literature.highlighted else "")
           + (f"。{p.study_object}。{p.evidence_note}" if p.evidence_note else "")
+          + (f"（[书目与摘要核对]({p.verification.abstract_url})，{p.verification.checked_on}）" if p.verification else "")
           for index, p in enumerate(literature.papers)],
         "## 不确定性与后续验证", *[f"- {item}" for item in audit.limitations],
     ]

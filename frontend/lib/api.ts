@@ -19,7 +19,10 @@ export interface WorkflowEvent {
   task_id: string; agent_name: string; status: Status; timestamp: string; detail: string; event: string;
 }
 export interface ToolEvent extends WorkflowEvent { tool: string }
-export interface Paper { title: string; doi: string; url: string; year: string; source: string }
+export interface Paper {
+  title: string; doi: string; url: string; year: string; source: string; publication?: string;
+  verification?: { level: "metadata_and_abstract"; checked_on: string; abstract_url: string } | null;
+}
 export interface Strain {
   strain_id: string; name: string; taxonomy: string; source: string; role: string; scenario: Scenario;
   activity: number; functions: string[]; metabolic_features: { consumes: string[]; produces: string[] };
@@ -45,7 +48,7 @@ export interface Task extends TaskSummary {
   model_fallbacks?: WorkflowEvent[];
   clarification_prompt?: string;
   intermediate_results: {
-    plans?: Community[]; strains?: Strain[]; evaluations?: number; comparison?: string;
+    plans?: Community[]; strains?: Strain[]; evaluations?: number; comparison?: string; scoring_version?: string;
     intent?: { selected_by: "rules" | "model" | "fallback" };
     execution_plan?: { route: string; agents: string[] };
     literature?: { papers: Paper[]; retrieval: string };

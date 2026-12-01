@@ -20,7 +20,7 @@ flowchart LR
   F -->|"同源 HTTP 与 SSE"| A["FastAPI"]
   A --> M["LangGraph Master Agent"]
   M --> S["专业 Agent 与确定性节点"]
-  M --> L["DeepSeek Chat Completions"]
+  M --> L["Chat Completions 供应商适配"]
   S --> L
   S --> P["Tool Registry 与 Python 工具"]
   P --> D["SIM 档案与本地书目"]
@@ -56,7 +56,7 @@ flowchart LR
 | FastAPI 0.165.0 | Implemented。输入校验、错误分支、SSE、报告下载及 OpenAPI |
 | LangGraph 1.2.24 | Implemented。StateGraph、条件分流、并行汇合及进程间可读取的检查点 |
 | LangChain | `langchain-core` 1.8.5 作为传递依赖。应用的模型通信由 HTTPX 实现 |
-| DeepSeek | Implemented。非思考模式的 `deepseek-flash`、JSON 输出和 Function Calling |
+| DeepSeek 与兼容供应商 | Implemented。默认使用非思考模式的 `deepseek-flash`，独立配置可切换到 OpenAI、Qwen、Ollama 或兼容网关。后四种已做 Mock 协议测试 |
 | Pydantic 2.14.4 | Implemented。请求、计划、科学产物、工具参数和模型输出校验 |
 | SQLite 3.53.1 | Implemented。本机 Python 链接版本。两个数据库分别持久化业务与图状态 |
 | Europe PMC | Partial。主题检索和摘要解析已接入，在线可用性取决于网络，失败时带原因回退 |
@@ -100,6 +100,7 @@ tests/                      pytest 与 HTTPX Mock
 scripts/
   start.ps1                 Windows 依赖安装和服务启动
   demo.py                   同源 HTTP 验收和最小真实模型联调
+  replay_scoring.py         只读复算历史评分与已记录的组合搜索
 docs/                       技术文档、路线图与架构审查
 workspace/                  运行产生的数据库、报告和日志
 ```
@@ -112,17 +113,18 @@ workspace/                  运行产生的数据库、报告和日志
 
 ```dotenv
 LLM_PROVIDER=deepseek
-LLM_BASE_URL=https://api.deepseek.com
-LLM_MODEL=deepseek-flash
-LLM_API_KEY=
+DEEPSEEK_API_KEY=
 LLM_TIMEOUT_SECONDS=45
 MICRO_LITERATURE_ONLINE=
 MICRO_WORKSPACE=workspace
+MICRO_SCORING_PROFILE=simulation-v1
 ```
 
-操作系统环境覆盖根目录 `.env`。优先读取 `LLM_API_KEY`，DeepSeek 也可读取 `DEEPSEEK_API_KEY`。兼容模式读取旧的 `OPENAI_API_KEY`、`OPENAI_MODEL`、`OPENAI_BASE_URL`，可显式设置 `LLM_PROVIDER=openai-compatible`。设置 `LLM_PROVIDER=demo` 或缺少有效模型配置时使用 Demo。在线文献开关另行控制，留空时按模型模式判断。
+操作系统环境覆盖根目录 `.env`。`backend/llm/providers.py` 定义模型地址、输出上限字段及供应商选项。DeepSeek 优先读取 `DEEPSEEK_*`，兼容已有 `LLM_*`。显式选择 OpenAI、Qwen 或 Ollama 时使用独立配置。通用兼容网关显式配置 `LLM_*`。原有仅使用 `OPENAI_*` 的配置仍可自动进入兼容模式。具体变量见 [README](../README.md#可选配置)。
 
-`LLMClient.complete` 通过 `POST {base_url}/chat/completions` 发送 `model`、`messages`、`stream=true` 和 `max_tokens=2048`。DeepSeek 额外发送 `thinking.type=disabled`。最终结构化轮次发送 `response_format.type=json_object`，System Prompt 附目标 Pydantic JSON Schema。Function Calling 时，Runner 发送当前 Agent 的可见工具 Schema，并在下一轮存入一条 assistant 工具调用消息以及逐条有匹配 `tool_call_id` 的 tool 消息。 [DeepSeek Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion/) · [Function Calling](https://api-docs.deepseek.com/guides/tool_calls/)
+设置 `LLM_PROVIDER=demo` 或缺少有效模型配置时使用 Demo。配置变更在后端重启时生效。兼容端点地址须使用 HTTPS 或本机回环 HTTP，填写 API 基础路径。在线文献开关独立，留空时按模型模式判断。
+
+`LLMClient.complete` 通过 `POST {base_url}/chat/completions` 发送 `model`、`messages`、`stream=true`，输出上限字段默认 `max_tokens=2048`，OpenAI 使用 `max_completion_tokens`。DeepSeek 额外发送 `thinking.type=disabled`，Qwen 可选 `enable_thinking=false`。最终结构化轮次发送 `response_format.type=json_object`，System Prompt 附目标 Pydantic JSON Schema。Function Calling 时，Runner 发送当前 Agent 的可见工具 Schema，下一轮传入 assistant 工具调用消息及逐条带匹配 `tool_call_id` 的 tool 消息。 [DeepSeek Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion/) · [OpenAI Chat Completions](https://platform.openai.com/docs/api-reference/chat/create) · [Qwen OpenAI 兼容接口](https://www.alibabacloud.com/help/en/model-studio/compatibility-of-openai-with-dashscope) · [Ollama OpenAI 兼容接口](https://docs.ollama.com/api/openai-compatibility)
 
 HTTPX 对远端 SSE 按索引拼接 `delta.tool_calls`，并累计文本片段。兼容端点的非 SSE JSON 也走响应上限与终止状态检查。超时、HTTP 错误、断连、非法 JSON、截断内容、非允许工具、非法参数与输出 Schema 不匹配映射为安全错误。本阶段默认不自动重试，每个 Agent 有有限轮次，工具响应轮次按需执行。模型失败由安全的规则或确定性产物降级，Python 工具或审核失败结束任务。
 
@@ -236,12 +238,14 @@ flowchart TD
 | Strain | `strain_id` 形如 SIM-001，名称、分类、`source`、场景、角色、`activity`、`functions`、`pathways`、输入输出、文献引用和 `is_simulation`。当前 SIM 档案的文献引用为空 |
 | Interaction | 两端成员 ID、关系类型、旧字段 `metabolite`、说明、可空置信度、`relation_basis=simulation_rule`、`evidence_level=simulation`。前端将旧字段显示为抽象接口 |
 | Community | ID、名称、场景、成员和相对权重、互作子图、分数、理由及 `score_inputs`。新记录保存逐项输入，旧记录可能缺少该字段 |
-| Paper / LiteratureResult | 标题、DOI、年份、摘要、`evidence_source`、`original_url`、`study_type`、`study_type_basis`、`study_object`、`evidence_note`、检索主题和降级原因。兼容原有 `source` 与 `url` 字段 |
-| Task | 保存原始需求、状态、数据快照、来源任务 ID、审核、报告、Agent 与 Tool 事件及模型回退 |
+| Paper / LiteratureResult | 标题、DOI、年份、期刊、摘要、`abstract_format`、`study_type`、`study_type_basis`、`study_object`、`evidence_note`、核对对象 `verification`、检索主题和降级原因。兼容原有 `source` 与 `url` 字段 |
+| Task | 保存原始需求、状态、任务 ID、开始和结束时间、数据快照、来源任务 ID、审核、报告、Agent 与 Tool 事件及模型回退 |
 
 SIM 输出和输入重合时形成有向模拟交叉喂养边，两个成员共享输入时标记模拟竞争。无接口匹配时，同场景不同角色可标记互补，其余为未知。模拟拮抗仅来自显式 `inhibits`，内置样本当前无此标记，使用独立测试样本验证。文献已报道关系、真实代谢模型计算与实验验证属于其它证据层，当前图只使用 SIM 模拟规则。
 
 Europe PMC 的综述或原始研究标识优先来自显式元数据。标题或摘要的词法线索只能生成启发式标记，缺乏信息时为 unverified。原始链接、摘要和数据来源可追溯。审核不逐篇联网核对全文。
+
+固定书目包含观点文章、综述、软件方法和原始研究各一项，保存核验当时的摘要概述与 PubMed 入口。SIM 档案保持空文献关联。 [文献证据与评分基准](EVIDENCE_AND_SCORING_BENCHMARK.md)
 
 ### 9.2 确定性公式
 
@@ -266,6 +270,8 @@ $\lambda$ 由 `balanced=0.45`、`stability_first=0.70`、`function_first=0.25` �
 
 `simulation.yaml` 保存系数、边亲和、成员数 2–4 的权重整数分区、分母 10、返回方案上限和版本。每个候选成员组合中比较所有配置分区的不同排列，以综合分取优，平局按稳定性处理，再对组合全局排序。等权基线允许连续的相对比例。因此三成员等权基线可能超出整数权重网格，数值可高于枚举结果。偏好敏感性只改变同一候选方案的综合评分权重，不重新进行组合搜索。
 
+`backend/simulation_profiles/` 中提供 `simulation-v2-function-priority`。其功能分为 $100(0.80A+0.10D+0.10I)$，三种稳定性权重依次为 0.30、0.70 和 0.15。`MICRO_SCORING_PROFILE` 选择当前版本，默认仍为 v1。设计和替代使用当前配置，解释沿用历史快照，移除用完整历史配置重算前后对照。新建和替代保存 `search_range`。可用 `uv run --locked python -m scripts.replay_scoring` 离线核验。 [命令与回归样例](EVIDENCE_AND_SCORING_BENCHMARK.md#归档与复算)
+
 ## 第十章 数据流与核心业务流程
 
 1. 页面将自然语言、可选来源任务和可选焦点方案发送到提交 API。后端检查会话、来源状态及焦点归属，写入 `running`。
@@ -281,7 +287,7 @@ $\lambda$ 由 `balanced=0.45`、`stability_first=0.70`、`function_first=0.25` �
 
 | 方法和路径 | 参数或请求体 | 成功响应 | 已知业务错误 |
 | --- | --- | --- | --- |
-| GET `/api/health` | 无 | 200。服务状态、模式、Simulation、模型提供方和模型名。Demo 模式模型字段为 null | 健康响应只反映本机服务及配置 |
+| GET `/api/health` | 无 | 200。服务状态、模式、Simulation、模型提供方、模型名和 `scoring_profile`。Demo 模式模型字段为 null | 健康响应只反映本机服务及配置 |
 | GET `/api/overview` | 无 | 200。模式、Agent、档案与书目计数、任务摘要、最近方案 | — |
 | GET `/api/strains` | 无 | 200。当前 SIM 档案记录数组 | — |
 | GET `/api/literature` | 无 | 200。随项目分发的书目数组。任务检索结果在对应 Task 中 | — |
@@ -403,9 +409,13 @@ uv run --locked python scripts/demo.py --live
 | `tests/conftest.py` | 隔离项目配置，Mock 测试无需真实凭证 |
 | `tests/test_workflow.py` | 模拟边、规则分、组合约束、正式任务与报告、解释和移除短路径、澄清恢复、知识分流、取消、SSE 游标与故障审核 |
 | `tests/test_integrations.py` | 深度检验 DeepSeek 请求和 Function Calling、重复检索合并、并发屏障、Europe PMC Mock、HTTP/协议/Schema 降级、模型超时 |
+| `tests/test_provider_switching.py` | 五种供应商请求适配、SSE JSON 与工具调用、凭证隔离、Demo 和地址校验 |
+| `tests/test_scoring_benchmark.py` | 评分配置 Schema、确定性排名、约束、工作区内切换、历史复算、证据来源 |
 | `scripts/demo.py` | 通过同源代理验证健康、任务、SSE、历史及下载。 `--live` 减少真实调用次数 |
 
-2026 年 12 月 1 日本机通过 23 项 pytest 测试、TypeScript 检查与 Next.js 生产构建。Demo 同源链路完成六轮。真实链路通过独立端口执行设计、历史解释、澄清和补充成员共四轮，产生三份 Markdown。完整设计使用 8 次 DeepSeek 请求，三轮续问各用 1 次。Europe PMC 实际在线返回 6 条资料。技术文档用 OpenAPI 核对了 13 项业务操作，三张图通过 Mermaid 语法解析。运行摘要见 [开发路线图](DEVELOPMENT_ROADMAP.md)。
+第三阶段本机通过 23 项 pytest 测试、TypeScript 检查与 Next.js 生产构建。Demo 同源链路完成六轮，真实链路执行设计、历史解释、澄清和补充成员共四轮。第三阶段的 Europe PMC 在线返回 6 条资料。
+
+第四阶段在 Windows、Python 3.12.13、uv 0.11.28、Node.js 24.14.0、npm 11.18.0 下测试。pytest 通过 43 项，前端类型检查与生产构建通过。默认端口已有服务，HTTP Demo 使用独立前端 3320 和后端 8320，完成六轮。真实 `deepseek-flash` 使用一次模型请求完成 Master 结构化决策与知识问答，任务 `3ef9e2b04810495b9d188b776e8be6bb`，无模型回退。其他供应商使用 Mock。基准和历史复算记录见 [文献证据与评分基准](EVIDENCE_AND_SCORING_BENCHMARK.md)。
 
 ## 第十七章 当前已知限制
 
@@ -466,6 +476,7 @@ def predict_community_function(
 | `945be6f` | 首版本地原型。固定 LangGraph、Demo SIM 数据、SQLite、SSE、网络和报告 |
 | `a87ea54c304a3603ee2cf93e06eb5e8ccf9b5560` | 第二阶段。DeepSeek Chat Completions、Agent/Tool Registry、并行节点、模型回退与澄清 |
 | 第三阶段工作区，FastAPI 0.3.0 | 执行计划控制五种业务路线，复用历史产物，确立证据与计算审核，新增长期技术文档 |
+| 第四阶段工作区，FastAPI 0.4.0 | 支持按配置切换模型与评分版本，加入固定证据基准、任务归档核验和多配置回归 |
 
 重要选择为保持现有 HTTPX 和 LangGraph 技术栈，使用 Pydantic 限定模型建议，由 Python 持有真正的调度、科学计算和文献边界。历史跟踪使用 SQLite Task JSON 和 Checkpointer。报告保存配置快照。尚待完善的工作和验收依据记录在路线图。 [开发路线图](DEVELOPMENT_ROADMAP.md) · [修改前架构审查](PHASE_3_ARCHITECTURE_REVIEW.md)
 
@@ -476,3 +487,5 @@ def predict_community_function(
 > 从 `backend/workflow.py`、`backend/schemas.py`、`backend/tools/registry.py` 理解执行计划、工具权限和审核门槛。新建、解释、移除、替代和知识问答各有路径。移除对象须由用户明确指定，知识答复不生成设计报告。计算只使用 SIM 档案。发布材料区分公开文献证据、算法结果和实验验证。
 >
 > 在独立工作区运行测试并检查 SSE、报告和历史恢复。真实模型使用服务器环境变量及最小联调路径，只记录实际观察到的结果。保留本地开发资料和凭证的忽略规则。
+>
+> 为新评分假设新增 profile，保留历史快照与旧版本。对照 `docs/EVIDENCE_AND_SCORING_BENCHMARK.md` 复算已归档任务并记录核验范围。

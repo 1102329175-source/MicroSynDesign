@@ -2,7 +2,7 @@ from math import isclose
 from typing import Annotated, Literal
 
 import yaml
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from backend.config import ROOT
 from backend.schemas import Preference, Relation
@@ -11,7 +11,8 @@ Unit = Annotated[float, Field(ge=0, le=1)]
 
 
 class SimulationConfig(BaseModel):
-    version: str
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    version: str = Field(pattern=r"^simulation-v[0-9]+(?:-[a-z0-9-]+)?$")
     function_weights: dict[Literal["activity", "diversity", "interaction"], Unit]
     stability_weights: dict[Literal["minimum_weight", "interaction"], Unit]
     affinity: dict[Relation, Annotated[float, Field(ge=-1, le=1)]]
@@ -37,6 +38,29 @@ class SimulationConfig(BaseModel):
         return self
 
 
-SIMULATION = SimulationConfig.model_validate(
-    yaml.safe_load((ROOT / "backend/simulation.yaml").read_text(encoding="utf-8"))
-)
+def load_simulation_profiles() -> dict[str, SimulationConfig]:
+    paths = [ROOT / "backend/simulation.yaml", *sorted((ROOT / "backend/simulation_profiles").glob("*.yaml"))]
+    profiles = {}
+    for path in paths:
+        config = SimulationConfig.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+        if config.version in profiles:
+            raise ValueError(f"Duplicate scoring profile: {config.version}")
+        profiles[config.version] = config
+    return profiles
+
+
+SIMULATION_PROFILES = load_simulation_profiles()
+SIMULATION = SIMULATION_PROFILES["simulation-v1"]
+
+
+def get_simulation_profile(version: str) -> SimulationConfig:
+    if version not in SIMULATION_PROFILES:
+        raise ValueError(f"Unknown scoring profile. Choose one of: {', '.join(SIMULATION_PROFILES)}")
+    return SIMULATION_PROFILES[version]
+
+
+def historical_profile(snapshot: dict) -> SimulationConfig | None:
+    # Early records saved only the version label. Do not substitute current coefficients.
+    if set(snapshot) <= {"version"}:
+        return None
+    return SimulationConfig.model_validate(snapshot)

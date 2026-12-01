@@ -5,7 +5,7 @@ from pydantic import BaseModel
 
 from backend.config import ROOT
 from backend.schemas import Action, AgentKey, Community, DesignRequest, ExecutionPlan, Intent, KnowledgeTopic, Preference, Scenario
-from backend.simulation import SIMULATION
+from backend.simulation import SIMULATION, SimulationConfig
 from backend.tools.computation import SCENARIOS
 from backend.tools.knowledge import catalog
 
@@ -24,10 +24,10 @@ REMOVAL_PATTERN = "|".join(re.escape(term) for term in RULES.action_terms["remov
 NO_REMOVAL = re.compile(r"(?:不要|不用|不需要|不想|别|不|do not|don't|never)\s*(?:" + REMOVAL_PATTERN + r")")
 
 
-def inherited_preference(previous: Intent | None) -> Preference:
+def inherited_preference(previous: Intent | None, config: SimulationConfig) -> Preference:
     if not previous:
         return "balanced"
-    return min(SIMULATION.preferences, key=lambda key: abs(SIMULATION.preferences[key] - previous.stability_weight))
+    return min(config.preferences, key=lambda key: abs(config.preferences[key] - previous.stability_weight))
 
 
 def knowledge_topic(text: str) -> KnowledgeTopic:
@@ -43,6 +43,7 @@ def design_exclusions(text: str) -> bool:
 
 def fallback_request(
     text: str, previous: Intent | None, pending: DesignRequest | None,
+    config: SimulationConfig = SIMULATION,
 ) -> DesignRequest:
     content = text.lower()
     scene = next((key for key, words in RULES.scene_terms.items() if any(w in content for w in words)), None)
@@ -61,7 +62,7 @@ def fallback_request(
         target_function=pending.target_function if pending else "",
         application_context=pending.application_context if pending else "",
         member_count=member_count,
-        stability_preference=preference or (pending.stability_preference if pending else inherited_preference(previous)),
+        stability_preference=preference or (pending.stability_preference if pending else inherited_preference(previous, config)),
         constraints=pending.constraints if pending else [],
         excluded_strains=[], needs_clarification=invalid_size, clarification_question="成员数" if invalid_size else None,
         agents=(["literature", "review"] if any(term in content for term in ("文献", "出处", "doi")) else ["review"])
@@ -75,6 +76,7 @@ def fallback_request(
 def prepare_request(
     proposed: DesignRequest, text: str, combined_text: str, previous: Intent | None, focus: Community | None,
     pending: DesignRequest | None, selected_by: str, evidence_available: bool,
+    config: SimulationConfig = SIMULATION,
 ) -> tuple[DesignRequest, Intent | None, ExecutionPlan, str | None]:
     stripped = text.lower()
     exclusions_in_design = design_exclusions(stripped)
@@ -165,7 +167,7 @@ def prepare_request(
         "constraints": [item for item in proposed.constraints if item and item in combined_text],
         "stability_preference": proposed.stability_preference or (
             pending.stability_preference if pending else None
-        ) or inherited_preference(previous),
+        ) or inherited_preference(previous, config),
         "excluded_strains": sorted(excluded), "needs_clarification": bool(question),
         "clarification_question": question, "agents": plan.agents,
     })
@@ -174,7 +176,7 @@ def prepare_request(
     intent = Intent(
         scenario=scene, action=action, member_count=size, selected_by=selected_by,
         stability_weight=previous.stability_weight if previous and action in {"remove", "explain"} else (
-            SIMULATION.preferences[request.stability_preference]
+            config.preferences[request.stability_preference]
         ), excluded=sorted(excluded),
     )
     return request, intent, plan, target

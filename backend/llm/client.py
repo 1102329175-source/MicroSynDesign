@@ -46,10 +46,9 @@ class LLMClient:
         settings = self.settings
         start = time.monotonic()
         payload = {
-            "model": settings.model, "messages": messages, "stream": True, "max_tokens": 2048,
+            "model": settings.model, "messages": messages, "stream": True,
+            settings.provider_spec.token_field: 2048, **settings.model_options,
         }
-        if settings.provider == "deepseek":
-            payload["thinking"] = {"type": "disabled"}
         if json_output:
             payload["response_format"] = {"type": "json_object"}
         if tools:
@@ -61,7 +60,8 @@ class LLMClient:
             async with asyncio.timeout(settings.llm_timeout):
                 async with self.http.stream(
                     "POST", settings.base_url.rstrip("/") + "/chat/completions",
-                    headers={"Authorization": f"Bearer {settings.api_key}"}, json=payload,
+                    headers={"Authorization": f"Bearer {settings.api_key}"} if settings.api_key else {},
+                    json=payload,
                 ) as response:
                     response.raise_for_status()
                     result = await self._read(response, on_response)

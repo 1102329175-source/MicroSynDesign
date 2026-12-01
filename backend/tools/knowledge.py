@@ -45,7 +45,17 @@ def catalog() -> tuple[Strain, ...]:
 @lru_cache
 def bibliography() -> tuple[Paper, ...]:
     raw = (ROOT / "data/knowledge/bibliography.json").read_text(encoding="utf-8")
-    return tuple(TypeAdapter(list[Paper]).validate_json(raw))
+    papers = TypeAdapter(list[Paper]).validate_json(raw)
+    if not papers or len({paper.doi.casefold() for paper in papers}) != len(papers) or any(
+        not all((paper.doi, paper.title, paper.source, paper.publication, paper.abstract, paper.study_object,
+                 paper.evidence_note, paper.verification))
+        or not re.fullmatch(r"\d{4}", paper.year) or paper.url != f"https://doi.org/{paper.doi}"
+        or paper.abstract_format != "curated_summary"
+        or paper.study_type_basis != "curated" or paper.study_type == "unverified"
+        for paper in papers
+    ):
+        raise ValueError("The fixed literature benchmark contains incomplete or duplicate records")
+    return tuple(papers)
 
 
 def query_strain(intent: Intent) -> list[Strain]:
@@ -110,6 +120,7 @@ def _paper_from_row(row: dict) -> Paper | None:
     return Paper(
         title=title, doi=doi, url=url, year=str(row.get("pubYear") or ""),
         source="Europe PMC 元数据", abstract=abstract, study_object=study_object,
+        abstract_format="provider_excerpt" if abstract else "unavailable", publication=str(row.get("journalTitle") or ""),
         study_type=category, study_type_basis=basis, evidence_note=evidence_note,
     )
 

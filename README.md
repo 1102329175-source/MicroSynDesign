@@ -2,7 +2,7 @@
 
 面向科研流程和竞赛演示的本地 Web 原型。DeepSeek Master Agent 将自然语言转化为受约束的执行计划。工作台支持新建设计、解释历史方案、移除对照、推荐替代和概念问答。完整设计并行检索文献与档案，经互作分析、规则评分和审核生成 Markdown。模拟实体、抽象接口、相对权重和规则分数均标为 **Simulation**。
 
-[完整技术文档](docs/TECHNICAL_DOCUMENTATION.md) · [开发路线图](docs/DEVELOPMENT_ROADMAP.md) · [第三阶段架构审查](docs/PHASE_3_ARCHITECTURE_REVIEW.md)
+[完整技术文档](docs/TECHNICAL_DOCUMENTATION.md) · [开发路线图](docs/DEVELOPMENT_ROADMAP.md) · [文献证据与评分基准](docs/EVIDENCE_AND_SCORING_BENCHMARK.md)
 
 ## Windows 一键启动
 
@@ -41,10 +41,20 @@ uv run --locked python scripts/demo.py
 
 将 `.env.example` 复制为根目录 `.env` 后按需修改，重启服务。无凭证时仍可运行 Demo，也可用 `LLM_PROVIDER=demo` 强制选择本地模式。
 
-- DeepSeek 使用 `LLM_PROVIDER=deepseek`、`LLM_BASE_URL=https://api.deepseek.com` 和 `LLM_MODEL=deepseek-flash`。将 Key 放在服务器环境变量 `LLM_API_KEY` 中，亦支持 `DEEPSEEK_API_KEY`。服务使用非思考模式，在后台记录调用状态和耗时。 [DeepSeek 工具调用文档](https://api-docs.deepseek.com/guides/tool_calls/)
-- 兼容旧的 `OPENAI_API_KEY`、`OPENAI_BASE_URL` 和 `OPENAI_MODEL`。接入其他兼容接口时，设置 `LLM_PROVIDER=openai-compatible` 并填写对应的 `LLM_*` 值。启用模型会将设计需求与必要的会话上下文发送给该服务商。
-- `MICRO_LITERATURE_ONLINE=true` 启用 Europe PMC 主题词与摘要元数据检索。留空时模型模式默认在线、Demo 默认使用本地书目。网络异常或无结果时保留回退记录。
-- `MICRO_WORKSPACE` 可为另一个本地数据目录。依赖锁文件由 uv 和 npm 管理。
+| `LLM_PROVIDER` | 服务端配置 |
+| --- | --- |
+| `deepseek`（默认） | `DEEPSEEK_API_KEY`，默认模型 `deepseek-flash`。已有 `LLM_API_KEY` 仍可用 |
+| `openai` | `OPENAI_API_KEY`、`OPENAI_MODEL`，可选 `OPENAI_BASE_URL` |
+| `qwen` | `DASHSCOPE_API_KEY`、`QWEN_MODEL`、所在区域的 `QWEN_BASE_URL`。需要显式关闭思考时设置 `QWEN_ENABLE_THINKING=false` |
+| `ollama` | `OLLAMA_MODEL`，默认地址 `http://127.0.0.1:11434/v1`，可选 `OLLAMA_BASE_URL` |
+| `openai-compatible` | 网关自己的 `LLM_API_KEY`、`LLM_MODEL`、`LLM_BASE_URL` |
+| `demo` | 无需模型凭证 |
+
+选择支持 OpenAI 风格流式响应、JSON 输出和 Function Calling 的模型。供应商切换由服务端配置完成。启用远端模型会发送设计需求和必要会话上下文。DeepSeek 已做真实调用，其余配置完成了 Mock 协议测试。 [DeepSeek](https://api-docs.deepseek.com/api/create-chat-completion/) · [OpenAI](https://platform.openai.com/docs/api-reference/chat/create) · [Qwen](https://www.alibabacloud.com/help/en/model-studio/compatibility-of-openai-with-dashscope) · [Ollama](https://docs.ollama.com/api/openai-compatibility)
+
+- `MICRO_LITERATURE_ONLINE=true` 启用 Europe PMC。留空时模型模式默认在线、Demo 默认使用四条已核对的本地书目。网络异常或无结果时保留回退记录。
+- `MICRO_SCORING_PROFILE` 可选 `simulation-v1`（默认）或 `simulation-v2-function-priority`。切换后可按历史快照核验旧任务。
+- `MICRO_WORKSPACE` 可指定独立数据目录。依赖锁文件由 uv 和 npm 管理。
 
 ## 项目结构与验证
 
@@ -54,10 +64,10 @@ uv run --locked python scripts/demo.py
 | `backend/workflow.py` / `backend/agents.yaml` | LangGraph 图、节点输入输出、职责与工具配置 |
 | `backend/llm/` / `backend/agents/` | 模型流式客户端、JSON Schema、Agent 注册与工具调用 |
 | `backend/tools/` | 意图、资料检索、规则评分、组合优化和报告 |
-| `backend/simulation.yaml` | 可版本化的评分与权重网格 |
+| `backend/simulation.yaml` / `backend/simulation_profiles/` | 版本化的评分与权重网格 |
 | `frontend/` | Next.js 中文工作台、Cytoscape.js 网络、Markdown 预览 |
 | `data/demo/` / `data/knowledge/` | 模拟档案与方法书目 |
-| `tests/` / `scripts/demo.py` | 自动化测试及同源 HTTP 端到端演示 |
+| `tests/` / `scripts/demo.py` / `scripts/replay_scoring.py` | 自动化测试、同源 HTTP 演示和离线复算 |
 
 ```powershell
 uv run --locked pytest -q
@@ -65,4 +75,4 @@ npm --prefix frontend run typecheck
 npm --prefix frontend run build
 ```
 
-计算层提供 `SimulationScorer` 和 `SimulationOptimizer` 接口。报告保存评分版本、可复算输入和偏好对照。论文摘要中的观察限于原始研究对象。架构参考和依赖来源见 [第三方声明](THIRD_PARTY_NOTICES.md)。
+计算层提供 `SimulationScorer` 和 `SimulationOptimizer` 接口。报告保存评分版本、可复算输入和偏好对照。离线复算命令与不同版本的固定样例见 [证据与评分基准](docs/EVIDENCE_AND_SCORING_BENCHMARK.md#归档与复算)。架构参考和依赖来源见 [第三方声明](THIRD_PARTY_NOTICES.md)。

@@ -3,7 +3,7 @@ from math import isclose
 from typing import Protocol
 
 from backend.schemas import BaselineResult, Community, Intent, Interaction, Member, RemovalComparison, ScoreInputs, Scores, Strain
-from backend.simulation import SIMULATION
+from backend.simulation import SIMULATION, SimulationConfig
 
 SCENARIOS = {
     "soil": ("土壤养分转化", "模拟资源转化与回收"),
@@ -56,6 +56,7 @@ def analyze_metabolic_interaction(strains: list[Strain]) -> list[Interaction]:
 
 def scoring_inputs(
     strains: list[Strain], weights: tuple[float, ...], network: list[Interaction], intent: Intent,
+    config: SimulationConfig = SIMULATION,
 ) -> ScoreInputs:
     ids = {strain.strain_id for strain in strains}
     if (not strains or len(ids) != len(strains) or len(strains) != len(weights)
@@ -64,7 +65,7 @@ def scoring_inputs(
     weighted_activity = sum(strain.activity * weight for strain, weight in zip(strains, weights))
     role_diversity = len({strain.role for strain in strains}) / len(strains)
     weight_by_id = {strain.strain_id: weight for strain, weight in zip(strains, weights)}
-    affinity = SIMULATION.affinity
+    affinity = config.affinity
     interaction_values: dict[tuple[str, str], dict[str, float]] = {}
     for edge in network:
         pair = tuple(sorted((edge.source_strain, edge.target_strain)))
@@ -78,14 +79,16 @@ def scoring_inputs(
         pair_mass += mass
     interaction_index = (1 + interaction_sum / pair_mass) / 2 if pair_mass else 0.5
     return ScoreInputs(
-        version=SIMULATION.version, activity_by_member={strain.strain_id: strain.activity for strain in strains},
+        version=config.version, activity_by_member={strain.strain_id: strain.activity for strain in strains},
         weighted_activity=weighted_activity, role_diversity=role_diversity, interaction_index=interaction_index,
         minimum_weight=min(weights) * len(weights), stability_weight=intent.stability_weight,
     )
 
 
-def score_from_inputs(values: ScoreInputs) -> Scores:
-    f, s = SIMULATION.function_weights, SIMULATION.stability_weights
+def score_from_inputs(values: ScoreInputs, config: SimulationConfig = SIMULATION) -> Scores:
+    if values.version != config.version:
+        raise ValueError("Scoring inputs and configuration version must match")
+    f, s = config.function_weights, config.stability_weights
     function = 100 * (f["activity"] * values.weighted_activity + f["diversity"] * values.role_diversity
                       + f["interaction"] * values.interaction_index)
     stability = 100 * (s["minimum_weight"] * values.minimum_weight + s["interaction"] * values.interaction_index)
@@ -95,15 +98,16 @@ def score_from_inputs(values: ScoreInputs) -> Scores:
 
 def predict_community_function(
     strains: list[Strain], weights: tuple[float, ...], network: list[Interaction], intent: Intent,
+    config: SimulationConfig = SIMULATION,
 ) -> Scores:
-    return score_from_inputs(scoring_inputs(strains, weights, network, intent))
+    return score_from_inputs(scoring_inputs(strains, weights, network, intent, config), config)
 
 
-def preference_sensitivity(plans: list[Community]) -> dict[str, list[dict]]:
+def preference_sensitivity(plans: list[Community], config: SimulationConfig = SIMULATION) -> dict[str, list[dict]]:
     def score(plan: Community, weight: float) -> float:
         inputs = plan.score_inputs
-        if inputs and inputs.version == SIMULATION.version:
-            return score_from_inputs(inputs.model_copy(update={"stability_weight": weight})).overall
+        if inputs and inputs.version == config.version:
+            return score_from_inputs(inputs.model_copy(update={"stability_weight": weight}), config).overall
         values = plan.predicted_function
         return round(values.function * (1 - weight) + values.stability * weight, 2)
 
@@ -112,33 +116,34 @@ def preference_sensitivity(plans: list[Community]) -> dict[str, list[dict]]:
             ({"community_id": plan.community_id, "overall": score(plan, weight)} for plan in plans),
             key=lambda row: (-row["overall"], row["community_id"]),
         )
-        for preference, weight in SIMULATION.preferences.items()
+        for preference, weight in config.preferences.items()
     }
 
 
 class SimulationScorer(Protocol):
     def __call__(
         self, strains: list[Strain], weights: tuple[float, ...],
-        network: list[Interaction], intent: Intent,
+        network: list[Interaction], intent: Intent, config: SimulationConfig,
     ) -> Scores: ...
 
 
 class SimulationOptimizer(Protocol):
     def __call__(
         self, strains: list[Strain], network: list[Interaction], intent: Intent, avoid: set[str],
+        *, config: SimulationConfig,
     ) -> tuple[list[Community], int]: ...
 
 
-def weight_grid(size: int) -> list[tuple[float, ...]]:
+def weight_grid(size: int, config: SimulationConfig = SIMULATION) -> list[tuple[float, ...]]:
     return [
-        tuple(part / SIMULATION.grid_units for part in option)
-        for option in sorted({item for p in SIMULATION.grid_partitions[size] for item in permutations(p)})
+        tuple(part / config.grid_units for part in option)
+        for option in sorted({item for p in config.grid_partitions[size] for item in permutations(p)})
     ]
 
 
 def assemble(
     members: list[Strain], weights: tuple[float, ...], network: list[Interaction],
-    intent: Intent, scores: Scores,
+    intent: Intent, scores: Scores, config: SimulationConfig = SIMULATION,
 ) -> Community:
     return Community(
         community_id="-".join(s.strain_id for s in members), name="",
@@ -148,7 +153,7 @@ def assemble(
             for strain, weight in zip(members, weights)
         ],
         interaction_network=network, predicted_function=scores,
-        score_inputs=scoring_inputs(members, weights, network, intent),
+        score_inputs=scoring_inputs(members, weights, network, intent, config),
         stability_assessment="按相对权重均衡度和抽象互作关系计算的演示指标。",
         design_rationale=f"覆盖 {len({s.role for s in members})} 个演示角色，"
         f"包含 {sum(e.interaction_type == 'exchange' for e in network)} 条有向接口匹配。",
@@ -158,10 +163,11 @@ def assemble(
 def optimize_community(
     strains: list[Strain], network: list[Interaction], intent: Intent,
     avoid: set[str], scorer: SimulationScorer = predict_community_function,
+    *, config: SimulationConfig = SIMULATION,
 ) -> tuple[list[Community], int]:
     candidates = []
     evaluations = 0
-    grid = weight_grid(intent.member_count)
+    grid = weight_grid(intent.member_count, config)
     strains = [strain for strain in strains if strain.strain_id not in intent.excluded]
     for group in combinations(strains, intent.member_count):
         group = list(group)
@@ -169,21 +175,24 @@ def optimize_community(
         if ids == avoid:
             continue
         edges = [edge for edge in network if {edge.source_strain, edge.target_strain} <= ids]
-        options = [(scorer(group, weights, edges, intent), weights) for weights in grid]
+        options = [(scorer(group, weights, edges, intent, config), weights) for weights in grid]
         evaluations += len(options)
         scores, weights = max(options, key=lambda item: (item[0].overall, item[0].stability))
-        result = assemble(group, weights, edges, intent, scores)
+        result = assemble(group, weights, edges, intent, scores, config)
         if scorer is not predict_community_function:
             result.score_inputs = None
         candidates.append(result)
     candidates.sort(key=lambda c: (-c.predicted_function.overall, -c.predicted_function.stability, c.community_id))
-    selected = candidates[:SIMULATION.result_limit]
+    selected = candidates[:config.result_limit]
     for index, community in enumerate(selected, start=1):
         community.name = f"模拟方案 {index:02}"
     return selected, evaluations
 
 
-def evaluate_baseline(intent: Intent, pool: list[Strain], focus: Community | None, network: list[Interaction]) -> BaselineResult:
+def evaluate_baseline(
+    intent: Intent, pool: list[Strain], focus: Community | None, network: list[Interaction],
+    config: SimulationConfig = SIMULATION,
+) -> BaselineResult:
     baseline = None
     comparison = ""
     if focus and intent.action == "alternative":
@@ -194,12 +203,13 @@ def evaluate_baseline(intent: Intent, pool: list[Strain], focus: Community | Non
         size = len(group)
         ids = {strain.strain_id for strain in group}
         edges = [edge for edge in network if {edge.source_strain, edge.target_strain} <= ids]
-        baseline = predict_community_function(group, (1 / size,) * size, edges, intent)
+        baseline = predict_community_function(group, (1 / size,) * size, edges, intent, config)
     return BaselineResult(baseline=baseline, comparison=comparison)
 
 
 def compare_removal(
     focus: Community, target: str, pool: list[Strain], network: list[Interaction], intent: Intent,
+    config: SimulationConfig = SIMULATION,
 ) -> RemovalComparison:
     original_ids = {member.strain_id for member in focus.members}
     if (target not in original_ids or len(original_ids) <= 1 or len(original_ids) != len(focus.members)
@@ -214,8 +224,8 @@ def compare_removal(
         weights = tuple(member.weight / total for member in members)
         strains = [by_id[member.strain_id] for member in members]
         edges = [edge for edge in network if {edge.source_strain, edge.target_strain} <= ids]
-        scores = predict_community_function(strains, weights, edges, intent)
-        return assemble(strains, weights, edges, intent, scores)
+        scores = predict_community_function(strains, weights, edges, intent, config)
+        return assemble(strains, weights, edges, intent, scores, config)
 
     before, after = evaluate(None), evaluate(target)
     before.name, after.name = "原成员重算基准", "移除后模拟方案"

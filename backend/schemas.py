@@ -110,6 +110,12 @@ class Strain(BaseModel):
     evidence_level: Literal["simulation"] = "simulation"
 
 
+class LiteratureVerification(BaseModel):
+    level: Literal["metadata_and_abstract"]
+    checked_on: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    abstract_url: str = Field(pattern=r"^https://pubmed\.ncbi\.nlm\.nih\.gov/\d+/$")
+
+
 class Paper(BaseModel):
     title: str
     doi: str
@@ -117,8 +123,12 @@ class Paper(BaseModel):
     year: str
     source: str
     abstract: str = ""
+    abstract_format: Literal["provider_excerpt", "curated_summary", "unavailable"] = "unavailable"
+    publication: str = ""
+    verification: LiteratureVerification | None = None
     study_object: str = ""
-    study_type: Literal["method_background", "original_research", "experimental_abstract", "unverified"] = "method_background"
+    study_type: Literal["method_background", "review", "methods", "perspective", "original_research",
+                        "experimental_abstract", "unverified"] = "method_background"
     study_type_basis: Literal["curated", "metadata", "heuristic", "unknown"] = "curated"
     evidence_note: str = ""
     evidence_level: Literal["literature_background"] = "literature_background"
@@ -264,6 +274,7 @@ class Task(BaseModel):
     intermediate_results: dict = Field(default_factory=dict)
     final_report: str | None = None
     created_at: str
+    finished_at: str | None = None
     reply: str | None = None
     error: str | None = None
     mode: Literal["demo", "model"] = "demo"

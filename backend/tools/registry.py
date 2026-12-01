@@ -57,7 +57,7 @@ async def literature_search(state, args: SearchArgs):
 def optimize(state, _args):
     intent, focus = state["intent"], state.get("focus")
     avoid = {m.strain_id for m in focus.members} if focus and intent.action == "alternative" else set()
-    plans, evaluations = OPTIMIZER(state["strains"], state["interactions"], intent, avoid)
+    plans, evaluations = OPTIMIZER(state["strains"], state["interactions"], intent, avoid, config=state["simulation"])
     return OptimizationResult(plans=plans, evaluations=evaluations)
 
 
@@ -68,7 +68,7 @@ def report(state, _args):
         state["literature"], state["audit"], state["evaluations"], state["comparison"],
         state.get("source_task_id"), state.get("candidates", []), state.get("interaction_explanation", ""),
         state.get("design_request"), state["scoring_config"], state["sensitivity"],
-        state.get("removal_comparison"),
+        state.get("removal_comparison"), state.get("search_range"),
     )
 
 
@@ -86,11 +86,12 @@ TOOLS = {
     "predict_community_function": ToolSpec("计算等权评分基线及历史对照。",
                                           lambda state, _: evaluate_baseline(
                                               state["intent"], state["strains"], state.get("focus"), state["interactions"],
+                                              state["simulation"],
                                           ), model_visible=False),
     "compare_removal": ToolSpec("对指定 SIM 成员执行移除权重重算。",
                                           lambda state, _: compare_removal(
                                               state["focus"], state["removed_target"], state["strains"],
-                                              state["interactions"], state["intent"],
+                                              state["interactions"], state["intent"], state["simulation"],
                                           ),
                                           model_visible=False),
     "optimize_community": ToolSpec("枚举模拟组合和相对权重。", optimize, model_visible=False),
@@ -99,6 +100,7 @@ TOOLS = {
                            state.get("strains", []), state.get("plans", []), state["literature"],
                            state.get("interactions", []), state["intent"], state.get("focus"),
                            state.get("removal_comparison"),
+                           config=state.get("report_simulation"),
                        ), model_visible=False),
     "generate_design_report": ToolSpec("按已审核的结构化结果生成 Markdown。", report, model_visible=False),
 }

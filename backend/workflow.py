@@ -14,8 +14,8 @@ from backend.schemas import (
     AgentKey, Candidate, Community, DesignRequest, ExecutionPlan, Intent, Interaction,
     LiteratureResult, RemovalComparison, ReviewResult, Scores, Strain,
 )
-from backend.simulation import SIMULATION
-from backend.tools.computation import RELATIONS, SCENARIOS, analyze_metabolic_interaction, preference_sensitivity
+from backend.simulation import SimulationConfig, get_simulation_profile, historical_profile
+from backend.tools.computation import RELATIONS, SCENARIOS, analyze_metabolic_interaction, preference_sensitivity, weight_grid
 from backend.tools.intent import fallback_request, prepare_request
 from backend.tools.knowledge import answer_knowledge, catalog
 
@@ -52,6 +52,7 @@ class DesignState(TypedDict, total=False):
     audit_emphasis: list[str]
     scoring_version: str
     scoring_config: dict
+    search_range: dict
     sensitivity: dict
     removal_comparison: RemovalComparison
     reply: str
@@ -61,6 +62,7 @@ class DesignState(TypedDict, total=False):
 async def master(run: AgentRun):
     state = run.state
     text = state["requirement"]
+    config = state["simulation"]
     previous, focus, pending = (state.get(key) for key in ("previous_intent", "focus", "pending_request"))
     combined = state.get("pending_requirement", "")
     combined = combined + "\n" + text if combined else text
@@ -73,10 +75,11 @@ async def master(run: AgentRun):
         "can_reuse_papers": bool(state.get("previous_literature")),
     })
     selected_by = "model" if proposed else "fallback" if run.client else "rules"
-    proposed = proposed or fallback_request(text, previous, pending)
+    proposed = proposed or fallback_request(text, previous, pending, config)
     request, intent, plan, target = prepare_request(
         proposed, text, combined, previous, focus, pending, selected_by,
         bool(state.get("previous_literature")),
+        config,
     )
     result = {"design_request": request, "agent_plan": plan.agents, "execution_plan": plan, "decision_source": selected_by}
     if not intent:
@@ -85,6 +88,14 @@ async def master(run: AgentRun):
         run.emit("message_delta", "running", question, text=question)
         return {**result, "reply": question}, "等待用户补充需求"
     result["intent"] = intent
+    if intent.action != "knowledge":
+        previous_config = state.get("previous_scoring_config", {})
+        if intent.action == "explain":
+            result["scoring_config"] = previous_config
+        elif intent.action == "remove" and historical_profile(previous_config):
+            result["scoring_config"] = previous_config
+        else:
+            result["scoring_config"] = config.model_dump()
     if target:
         result["removed_target"] = target
     if plan.evidence == "reuse":
@@ -182,7 +193,18 @@ async def removal(run: AgentRun):
 async def optimization(run: AgentRun):
     result = await run.invoke("optimize_community")
     plans, count = result.plans, result.evaluations
-    return {"plans": plans, "evaluations": count}, f"评估 {count} 个权重组合 · 保留 {len(plans)} 个方案"
+    intent, config, focus = (run.state.get(key) for key in ("intent", "simulation", "focus"))
+    scope = {
+        "member_count": intent.member_count,
+        "excluded": sorted(intent.excluded),
+        "avoid_members": sorted(m.strain_id for m in focus.members) if focus and intent.action == "alternative" else [],
+        "candidate_count": len(run.state["strains"]),
+        "grid_size": len(weight_grid(intent.member_count, config)),
+        "result_limit": config.result_limit,
+    }
+    return {"plans": plans, "evaluations": count, "search_range": scope}, (
+        f"评估 {count} 个权重组合 · 保留 {len(plans)} 个方案"
+    )
 
 
 async def finalize(run: AgentRun):
@@ -195,7 +217,7 @@ async def finalize(run: AgentRun):
         await emit_answer(run, reply.split("\n\n"))
         return {"audit": audit, "reply": reply}, "已校验参考资料并返回概念说明"
     annotation = await run.annotate({
-        "plan_count": len(plans), "scoring_version": SIMULATION.version, "audit": audit,
+        "plan_count": len(plans), "scoring_version": state["simulation"].version, "audit": audit,
     }) if intent.action in {"design", "alternative"} else None
     emphasis = {
         "source": "来源可追溯", "interaction": "边来自确定性规则",
@@ -223,8 +245,9 @@ async def finalize(run: AgentRun):
     else:
         paragraphs.append("当前模拟样本池无法满足该成员数及排除条件。可以减少成员数或切换演示情景。")
     await emit_answer(run, paragraphs)
-    scoring = (state.get("previous_scoring_config", {}) if intent.action == "explain" else SIMULATION.model_dump())
-    sensitivity = (preference_sensitivity(plans) if scoring.get("version") == SIMULATION.version else {})
+    scoring = state["scoring_config"]
+    config = state["report_simulation"]
+    sensitivity = preference_sensitivity(plans, config) if config else {}
     state.update(scoring_config=scoring, sensitivity=sensitivity)
     report = await run.invoke("generate_design_report")
     return {
@@ -244,12 +267,17 @@ async def emit_answer(run: AgentRun, paragraphs: list[str]) -> None:
 Node = Callable[[AgentRun], Awaitable[tuple[dict, str]]]
 
 
-def traced(key: AgentKey, node: Node, settings: Settings, client: LLMClient | None):
+def traced(key: AgentKey, node: Node, settings: Settings, client: LLMClient | None, config: SimulationConfig):
     async def execute(state: DesignState):
         active_client = client if key == "master" or (
             state.get("intent") is not None and state["intent"].selected_by == "model"
         ) else None
-        run = AgentRun(key, {**state, "literature_online": settings.literature_online}, get_stream_writer(), active_client)
+        snapshot = historical_profile(state.get("scoring_config", {}))
+        context = {
+            **state, "literature_online": settings.literature_online,
+            "simulation": snapshot or config, "report_simulation": snapshot,
+        }
+        run = AgentRun(key, context, get_stream_writer(), active_client)
         run.emit("agent_started", "running", run.config.description)
         try:
             result, detail = await node(run)
@@ -264,16 +292,17 @@ def traced(key: AgentKey, node: Node, settings: Settings, client: LLMClient | No
 
 def build_graph(settings: Settings, checkpointer, client: LLMClient | None = None):
     graph = StateGraph(DesignState)
+    config = get_simulation_profile(settings.scoring_profile)
     nodes = {
         "master": master, "literature": literature, "strain": strain, "interaction": interaction,
         "prediction": prediction, "optimization": optimization, "review": finalize,
     }
     for key, node in nodes.items():
-        graph.add_node(key, traced(key, node, settings, client))
-    graph.add_node("strain_reused", traced("strain", strain, settings, client))
-    graph.add_node("knowledge_literature", traced("literature", literature, settings, client))
+        graph.add_node(key, traced(key, node, settings, client, config))
+    graph.add_node("strain_reused", traced("strain", strain, settings, client, config))
+    graph.add_node("knowledge_literature", traced("literature", literature, settings, client, config))
     graph.add_node("explain_focus", explain_focus)
-    graph.add_node("removal", traced("prediction", removal, settings, client))
+    graph.add_node("removal", traced("prediction", removal, settings, client, config))
     graph.add_edge(START, "master")
 
     def route(state: DesignState):

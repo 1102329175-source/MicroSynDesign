@@ -123,6 +123,8 @@ export function Design(props: Props) {
           })}</ol>
           {!!plans.length && props.plan && <section className="inspector-results">
             <h3>设计结果 <Simulation /></h3>
+            {props.active?.intermediate_results.scoring_version &&
+              <p className="muted">评分版本 {props.active.intermediate_results.scoring_version}</p>}
             <label>模拟方案<select value={props.plan.community_id} onChange={(e) => props.setPlan(e.target.value)}>
               {plans.map((plan) => <option key={plan.community_id} value={plan.community_id}>{plan.name} · {plan.predicted_function.overall.toFixed(2)}</option>)}
             </select></label>

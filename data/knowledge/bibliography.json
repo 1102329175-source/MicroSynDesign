@@ -4,20 +4,55 @@
     "doi": "10.1038/s41564-024-01833-4",
     "year": "2024",
     "url": "https://doi.org/10.1038/s41564-024-01833-4",
-    "source": "本地核对书目"
+    "source": "本地核对书目",
+    "publication": "Nature Microbiology",
+    "abstract": "文章讨论植物相关合成群落研究的共同标准，包括样本和数据共享、跨团队比较以及相应的报告规范。",
+    "abstract_format": "curated_summary",
+    "study_type": "perspective",
+    "study_object": "植物相关微生物群落研究的共同标准",
+    "evidence_note": "观点文章，可用于讨论可追溯性和可比性。",
+    "verification": {"level": "metadata_and_abstract", "checked_on": "2026-12-01", "abstract_url": "https://pubmed.ncbi.nlm.nih.gov/39478084/"}
   },
   {
     "title": "A cross-systems primer for synthetic microbial communities",
     "doi": "10.1038/s41564-024-01827-2",
     "year": "2024",
     "url": "https://doi.org/10.1038/s41564-024-01827-2",
-    "source": "本地核对书目"
+    "source": "本地核对书目",
+    "publication": "Nature Microbiology",
+    "abstract": "文章综述如何在多个研究系统中使用简化群落研究生态关系，并讨论可重复性、评估和伦理问题。",
+    "abstract_format": "curated_summary",
+    "study_type": "review",
+    "study_object": "多个研究系统中的合成群落模型",
+    "evidence_note": "PubMed 标为综述，可作为研究设计与术语背景。",
+    "verification": {"level": "metadata_and_abstract", "checked_on": "2026-12-01", "abstract_url": "https://pubmed.ncbi.nlm.nih.gov/39478083/"}
   },
   {
     "title": "MIMIC: a Python package for simulating, inferring, and predicting microbial community interactions and dynamics",
     "doi": "10.1093/bioinformatics/btaf174",
     "year": "2025",
     "url": "https://doi.org/10.1093/bioinformatics/btaf174",
-    "source": "本地核对书目"
+    "source": "本地核对书目",
+    "publication": "Bioinformatics",
+    "abstract": "论文介绍 Python 软件 MIMIC，将群落动态模拟、参数推断和预测方法集成到同一个工具包。",
+    "abstract_format": "curated_summary",
+    "study_type": "methods",
+    "study_object": "微生物群落动态建模软件",
+    "evidence_note": "软件方法论文，可作为建模工具比较的背景。",
+    "verification": {"level": "metadata_and_abstract", "checked_on": "2026-12-01", "abstract_url": "https://pubmed.ncbi.nlm.nih.gov/40408146/"}
+  },
+  {
+    "title": "Synthetic microbe communities provide internal reference standards for metagenome sequencing and analysis",
+    "doi": "10.1038/s41467-018-05555-0",
+    "year": "2018",
+    "url": "https://doi.org/10.1038/s41467-018-05555-0",
+    "source": "本地核对书目",
+    "publication": "Nature Communications",
+    "abstract": "作者评估了用于宏基因组测量的人工 DNA 内参，并报告其在样本定量比较和方法基准评估中的用途。",
+    "abstract_format": "curated_summary",
+    "study_type": "original_research",
+    "study_object": "宏基因组测量的人工 DNA 内参",
+    "evidence_note": "摘要报告内参测量实验，证据范围限论文中的测量体系。",
+    "verification": {"level": "metadata_and_abstract", "checked_on": "2026-12-01", "abstract_url": "https://pubmed.ncbi.nlm.nih.gov/30082706/"}
   }
 ]

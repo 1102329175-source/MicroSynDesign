@@ -144,7 +144,9 @@ class Store:
         task = self.get_task(task_id)
         if not task or task.task_status != "running":
             return task
-        final = Task.model_validate({**task.model_dump(), **updates, "task_status": status})
+        final = Task.model_validate({
+            **task.model_dump(), **updates, "task_status": status, "finished_at": now(),
+        })
         with self.connect() as conn:
             conn.execute("UPDATE tasks SET status=?, data=? WHERE task_id=?", (
                 status, final.model_dump_json(), task_id,
