@@ -117,7 +117,8 @@ export default function Page() {
   async function submit() {
     const text = draft.trim();
     if (!text || chat.running || chat.submitting) return;
-    const source = current && ["completed", "clarification"].includes(current.task_status) ? current.task_id : undefined;
+    const canFollow = current?.task_status === "clarification" || (current?.task_status === "completed" && current.final_report);
+    const source = canFollow ? current?.task_id : undefined;
     if (await chat.submit(text, source, source ? plan?.community_id : undefined, createSession)) {
       setDraft("");
       setSelectedTask("");
@@ -148,7 +149,7 @@ export default function Page() {
         </button>) : <p>暂无历史会话</p>}
       </div>
       <div className="sidebar-foot"><div className="tile-icon muted-tile"><FlaskConical size={18} /></div>
-        <div><strong>本地科研工作区</strong><span>MicroSynDesign v0.2</span></div>
+        <div><strong>本地科研工作区</strong><span>MicroSynDesign v0.3</span></div>
       </div>
     </aside>
     <div className="main">

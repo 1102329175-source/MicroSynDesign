@@ -14,7 +14,7 @@ from backend.agents.registry import AGENTS
 from backend.config import Settings
 from backend.events import WorkflowEvent
 from backend.llm.client import LLMClient
-from backend.schemas import Community, DesignRequest, Intent, LiteratureResult, Task, TaskInput
+from backend.schemas import Community, DesignRequest, Intent, Interaction, LiteratureResult, Strain, Task, TaskInput
 from backend.store import Store
 from backend.tools.knowledge import bibliography, catalog
 from backend.workflow import DesignState, build_graph
@@ -23,7 +23,9 @@ logger = logging.getLogger(__name__)
 
 
 def preview(task: Task):
-    return task.model_dump(exclude={"final_report", "intermediate_results", "reply", "agent_steps", "tool_events"})
+    return task.model_dump(exclude={
+        "final_report", "intermediate_results", "reply", "agent_steps", "tool_events", "model_fallbacks",
+    })
 
 
 def create_app(settings: Settings | None = None):
@@ -46,7 +48,7 @@ def create_app(settings: Settings | None = None):
                     worker.cancel()
                 await asyncio.gather(*list(workers.values()), return_exceptions=True)
 
-    app = FastAPI(title="MicroSynDesign", version="0.2.0", lifespan=lifespan)
+    app = FastAPI(title="MicroSynDesign", version="0.3.0", lifespan=lifespan)
 
     def store() -> Store:
         return app.state.store
@@ -76,9 +78,16 @@ def create_app(settings: Settings | None = None):
             if previous:
                 inputs["source_task_id"] = previous.task_id
                 results = previous.intermediate_results
-                inputs["previous_intent"] = Intent.model_validate(results["intent"])
+                if results.get("intent") and results["intent"]["action"] != "knowledge":
+                    inputs["previous_intent"] = Intent.model_validate(results["intent"])
                 if "literature" in results:
                     inputs["previous_literature"] = LiteratureResult.model_validate(results["literature"])
+                inputs["previous_strains"] = [Strain.model_validate(item) for item in results.get("strains", [])]
+                if "interactions" in results:
+                    inputs["previous_interactions"] = [Interaction.model_validate(item) for item in results["interactions"]]
+                inputs["previous_scoring_config"] = results.get("scoring_config") or (
+                    {"version": results["scoring_version"]} if results.get("scoring_version") else {}
+                )
                 plans = results.get("plans", [])
                 plan = next(
                     (p for p in plans if p["community_id"] == focus_id),
@@ -96,9 +105,10 @@ def create_app(settings: Settings | None = None):
                     db.record(event, config.public() if config else None)
                 else:
                     final = value
-            keys = ("design_request", "decision_source", "agent_plan", "intent", "literature", "strains", "features",
+            keys = ("design_request", "decision_source", "agent_plan", "execution_plan", "intent", "literature", "strains", "features",
                     "candidates", "interactions", "interaction_explanation", "baseline", "comparison",
-                    "plans", "evaluations", "audit", "audit_emphasis", "scoring_version")
+                    "plans", "evaluations", "audit", "audit_emphasis", "scoring_version",
+                    "scoring_config", "sensitivity", "removal_comparison")
             intermediate = {key: jsonable_encoder(final[key]) for key in keys if key in final}
             if final["design_request"].needs_clarification:
                 focus = inputs.get("focus")
@@ -107,13 +117,15 @@ def create_app(settings: Settings | None = None):
                 intermediate["focus_community_id"] = focus.community_id if focus else None
                 db.finish(task.task_id, "clarification", intermediate_results=intermediate, reply=final["reply"])
                 return
-            path = db.reports / f"{task.task_id}.md"
-            temporary = path.with_suffix(".tmp")
-            temporary.write_text(final["report"], encoding="utf-8")
-            temporary.replace(path)
+            report = final.get("report")
+            if report:
+                path = db.reports / f"{task.task_id}.md"
+                temporary = path.with_suffix(".tmp")
+                temporary.write_text(report, encoding="utf-8")
+                temporary.replace(path)
             db.finish(
                 task.task_id, "completed", intermediate_results=intermediate,
-                final_report=final["report"], reply=final["reply"],
+                final_report=report, reply=final["reply"],
             )
         except asyncio.CancelledError:
             db.finish(task.task_id, "cancelled", error="任务已中断")
@@ -143,7 +155,7 @@ def create_app(settings: Settings | None = None):
             "mode": settings.mode, "literature_online": settings.literature_online, "simulation": True,
             "agents": [config.public() for config in AGENTS.values()],
             "counts": {"strains": len(catalog()), "papers": len(bibliography()),
-                       "tasks": len(tasks), "reports": sum(t.task_status == "completed" for t in tasks)},
+                       "tasks": len(tasks), "reports": sum(bool(t.final_report) for t in tasks)},
             "recent": [preview(t) for t in tasks[:6]],
             "recent_plan": recent_plan,
         }
@@ -171,7 +183,7 @@ def create_app(settings: Settings | None = None):
 
     @app.get("/api/reports")
     async def reports():
-        return [preview(t) for t in store().list_tasks(status="completed")]
+        return [preview(t) for t in store().list_tasks(status="completed") if t.final_report]
 
     @app.get("/api/tasks/{task_id}")
     async def get_task(task_id: str):
@@ -191,9 +203,16 @@ def create_app(settings: Settings | None = None):
         else:
             history = db.list_tasks(session_id)
             pending = history[0] if history and history[0].task_status == "clarification" else None
-            previous = next((item for item in history if item.task_status == "completed"), None) if not pending else None
+            previous = next((
+                item for item in history if item.task_status == "completed" and item.intermediate_results.get("intent")
+                and item.intermediate_results["intent"]["action"] != "knowledge"
+            ), None) if not pending else None
         if pending and pending.source_task_id:
             previous = require_task(pending.source_task_id)
+        if request.focus_community_id:
+            plans = previous.intermediate_results.get("plans", []) if previous else []
+            if not any(plan["community_id"] == request.focus_community_id for plan in plans):
+                raise HTTPException(422, "所选方案不属于来源任务")
         try:
             task = db.start(session_id, request.user_requirement, settings.mode, previous.task_id if previous else None)
         except sqlite3.IntegrityError as exc:

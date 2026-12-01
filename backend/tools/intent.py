@@ -4,15 +4,17 @@ import yaml
 from pydantic import BaseModel
 
 from backend.config import ROOT
-from backend.schemas import Action, AgentKey, Community, DesignRequest, Intent, Preference, Scenario
+from backend.schemas import Action, AgentKey, Community, DesignRequest, ExecutionPlan, Intent, KnowledgeTopic, Preference, Scenario
 from backend.simulation import SIMULATION
 from backend.tools.computation import SCENARIOS
+from backend.tools.knowledge import catalog
 
 
 class DemoRules(BaseModel):
     scene_terms: dict[Scenario, list[str]]
     action_terms: dict[Action, list[str]]
     preference_terms: dict[Preference, list[str]]
+    knowledge_terms: dict[KnowledgeTopic, list[str]]
 
 
 RULES = DemoRules.model_validate(yaml.safe_load((ROOT / "backend/demo_intent.yaml").read_text(encoding="utf-8")))
@@ -28,12 +30,25 @@ def inherited_preference(previous: Intent | None) -> Preference:
     return min(SIMULATION.preferences, key=lambda key: abs(SIMULATION.preferences[key] - previous.stability_weight))
 
 
+def knowledge_topic(text: str) -> KnowledgeTopic:
+    content = text.lower()
+    return next((key for key, words in RULES.knowledge_terms.items() if any(w in content for w in words)), "ecology")
+
+
+def design_exclusions(text: str) -> bool:
+    return any(term in text for term in ("设计", "构建", "新建", "design")) and any(
+        term in text for term in ("排除", "不包含", "不含", "exclude", "without")
+    )
+
+
 def fallback_request(
     text: str, previous: Intent | None, pending: DesignRequest | None,
 ) -> DesignRequest:
     content = text.lower()
     scene = next((key for key, words in RULES.scene_terms.items() if any(w in content for w in words)), None)
     action = next((key for key, words in RULES.action_terms.items() if any(w in content for w in words)), None)
+    if design_exclusions(content):
+        action = "design"
     preference = next(
         (key for key, words in RULES.preference_terms.items() if any(w in content for w in words)), None,
     )
@@ -49,18 +64,40 @@ def fallback_request(
         stability_preference=preference or (pending.stability_preference if pending else inherited_preference(previous)),
         constraints=pending.constraints if pending else [],
         excluded_strains=[], needs_clarification=invalid_size, clarification_question="成员数" if invalid_size else None,
-        agents=list(DESIGN_AGENTS),
+        agents=(["literature", "review"] if any(term in content for term in ("文献", "出处", "doi")) else ["review"])
+        if action == "knowledge" else [key for key in DESIGN_AGENTS if not (
+            action == "alternative" and previous and key == "literature"
+        )],
+        knowledge_topic=knowledge_topic(text) if action == "knowledge" else None,
     )
 
 
 def prepare_request(
     proposed: DesignRequest, text: str, combined_text: str, previous: Intent | None, focus: Community | None,
-    pending: DesignRequest | None, selected_by: str, reuse_available: bool,
-) -> tuple[DesignRequest, Intent | None, list[AgentKey]]:
+    pending: DesignRequest | None, selected_by: str, evidence_available: bool,
+) -> tuple[DesignRequest, Intent | None, ExecutionPlan, str | None]:
     stripped = text.lower()
-    removal = any(term in stripped for term in RULES.action_terms["remove"])
-    action = "remove" if removal or (pending and pending.action == "remove") else proposed.action
+    exclusions_in_design = design_exclusions(stripped)
+    removal = not exclusions_in_design and any(term in stripped for term in RULES.action_terms["remove"])
+    action = "remove" if removal or (
+        pending and pending.action == "remove" and proposed.action != "knowledge"
+        and not any(term in stripped for term in ("重新设计", "新建设计", "new design"))
+    ) else proposed.action
+    if exclusions_in_design and action == "remove":
+        action = "design"
+    if action == "knowledge":
+        search = "literature" in proposed.agents
+        plan = ExecutionPlan(route=action, agents=["literature", "review"] if search else ["review"],
+                             evidence="search" if search else "none")
+        request = proposed.model_copy(update={
+            "scenario": proposed.scenario or "general", "member_count": None, "excluded_strains": [],
+            "needs_clarification": False, "clarification_question": None,
+            "knowledge_topic": proposed.knowledge_topic or knowledge_topic(text), "agents": plan.agents,
+        })
+        return request, Intent(scenario=request.scenario, action=action, selected_by=selected_by), plan, None
     scene = proposed.scenario or (pending.scenario if pending else None) or (previous.scenario if previous else None)
+    if focus and action in {"explain", "remove"}:
+        scene = focus.application_context
     size = proposed.member_count or (pending.member_count if pending else None) or (previous.member_count if previous else 3)
     reference = {m.strain_id: m.name for m in focus.members} if focus else {}
     explicit = set(re.findall(r"(?<![A-Z0-9-])SIM-[0-9]{3}(?![A-Z0-9-])", text.upper()))
@@ -68,24 +105,37 @@ def prepare_request(
     inherit = previous.excluded if previous and previous.scenario == scene else []
     excluded = set(inherit)
     question = None
+    target = None
     if action == "remove":
-        if NO_REMOVAL.search(stripped):
+        if NO_REMOVAL.search(stripped) or (not removal and any(
+            term in stripped for term in ("保留", "不是", "并非", "keep", "retain")
+        )):
             question = "请确认要保留当前成员，还是指定一个成员做移除对照？"
         elif len(explicit) != 1 or not explicit <= reference.keys():
             choices = "、".join(f"{name}（{key}）" for key, name in reference.items())
             question = f"请告诉我要从所选模拟方案移除哪一个成员。可选成员为 {choices}。" if choices else (
                 "请先选定一个已完成的模拟方案，并写明要移除的成员名称或 SIM 编号。"
             )
+        elif len(reference) == 1:
+            question = "所选对照只剩一位成员。请选择包含至少两位成员的历史方案。"
         else:
-            excluded.update(explicit)
+            target = next(iter(explicit))
+            excluded.add(target)
     else:
-        excluded.update(explicit & set(proposed.excluded_strains))
+        requested = explicit if exclusions_in_design else explicit & set(proposed.excluded_strains)
+        known = {item.strain_id for item in catalog()}
+        if requested - known:
+            question = "请确认排除编号。名单中含有未找到的 SIM 编号。"
+        else:
+            excluded.update(requested)
+        if action in {"explain", "alternative"} and not focus:
+            question = "请先选择一个已有的模拟方案，再发起这项对照。"
     if not scene:
         question = question or "你想模拟土壤养分转化、水环境循环，还是通用互补？"
     if not question and proposed.needs_clarification:
         # Natural-language detail stays in request metadata. Questions sent to the user
         # use the workspace's simulation vocabulary.
-        if not (action == "remove" and explicit and scene):
+        if not (action in {"remove", "explain", "alternative"} and focus):
             hint = proposed.clarification_question or ""
             if any(term in hint for term in ("成员数", "几个成员", "几位成员", "多少成员", "几株")):
                 question = "你希望方案包含两个、三个还是四个模拟成员？"
@@ -94,9 +144,16 @@ def prepare_request(
             else:
                 question = "请补充演示目标或限制，例如情景、成员数量或功能与稳定性的偏好。"
 
-    required = list(DESIGN_AGENTS)
-    if action in {"explain", "remove", "alternative"} and reuse_available and "literature" not in proposed.agents:
-        required.remove("literature")
+    if question:
+        plan = ExecutionPlan(route="clarification", agents=[], evidence="none")
+    elif action in {"explain", "remove"}:
+        plan = ExecutionPlan(route=action, agents=(["prediction"] if action == "remove" else []) + ["review"],
+                             evidence="reuse")
+    else:
+        reuse = (action == "alternative" and previous and previous.scenario == scene
+                 and evidence_available and "literature" not in proposed.agents)
+        plan = ExecutionPlan(route=action, agents=[key for key in DESIGN_AGENTS if key != "literature" or not reuse],
+                             evidence="reuse" if reuse else "search")
     request = proposed.model_copy(update={
         "action": action, "scenario": scene, "member_count": size,
         "target_function": proposed.target_function if proposed.target_function and proposed.target_function in combined_text else (
@@ -110,12 +167,14 @@ def prepare_request(
             pending.stability_preference if pending else None
         ) or inherited_preference(previous),
         "excluded_strains": sorted(excluded), "needs_clarification": bool(question),
-        "clarification_question": question, "agents": [] if question else required,
+        "clarification_question": question, "agents": plan.agents,
     })
     if question:
-        return request, None, []
+        return request, None, plan, None
     intent = Intent(
         scenario=scene, action=action, member_count=size, selected_by=selected_by,
-        stability_weight=SIMULATION.preferences[request.stability_preference], excluded=sorted(excluded),
+        stability_weight=previous.stability_weight if previous and action in {"remove", "explain"} else (
+            SIMULATION.preferences[request.stability_preference]
+        ), excluded=sorted(excluded),
     )
-    return request, intent, required
+    return request, intent, plan, target

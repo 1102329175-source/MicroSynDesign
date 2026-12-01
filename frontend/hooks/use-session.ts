@@ -38,6 +38,8 @@ export function useSession(sessionId: string, refreshIndex: () => void, forgetSe
     if (!running) return;
     const source = new EventSource("/api/tasks/" + running + "/events");
     let alive = true;
+    const abort = new AbortController();
+    let hydration: Promise<void> | undefined;
     const update = (change: (task: Task) => Task) => setDetail((value) => value && ({
       ...value, tasks: value.tasks.map((task) => task.task_id === running ? change(task) : task),
     }));
@@ -70,14 +72,28 @@ export function useSession(sessionId: string, refreshIndex: () => void, forgetSe
       });
     }
     for (const name of ["tool_started", "tool_completed", "tool_failed"]) source.addEventListener(name, receiveTool);
-    async function hydrate() {
-      const task = await api<Task>("/tasks/" + running);
-      if (alive && task.task_status !== "running") {
-        source.close();
-        update(() => task);
-        refreshIndex();
-        setDisconnected(false);
-      }
+    source.addEventListener("model_fallback", (event: MessageEvent<string>) => {
+      const activity = JSON.parse(event.data) as WorkflowEvent;
+      update((task) => {
+        const items = task.model_fallbacks ?? [];
+        if (items.some((item) => item.timestamp === activity.timestamp && item.agent_name === activity.agent_name)) return task;
+        return { ...task, model_fallbacks: [...items, activity] };
+      });
+    });
+    source.addEventListener("clarification_required", (event: MessageEvent<string>) => {
+      const activity = JSON.parse(event.data) as WorkflowEvent;
+      update((task) => ({ ...task, clarification_prompt: activity.detail }));
+    });
+    function hydrate() {
+      hydration ??= api<Task>("/tasks/" + running, { signal: abort.signal }).then((task) => {
+        if (alive && task.task_status !== "running") {
+          source.close();
+          update(() => task);
+          refreshIndex();
+          setDisconnected(false);
+        }
+      }).finally(() => { hydration = undefined; });
+      return hydration;
     }
     source.addEventListener("terminal", () => {
       hydrate().catch((reason: Error) => { if (alive) setError(reason.message); });
@@ -87,7 +103,7 @@ export function useSession(sessionId: string, refreshIndex: () => void, forgetSe
       setDisconnected(true);
       hydrate().catch(() => {});
     };
-    return () => { alive = false; source.close(); };
+    return () => { alive = false; abort.abort(); source.close(); };
   }, [running, refreshIndex]);
 
   async function submit(text: string, sourceTask?: string, focus?: string, create?: () => Promise<string>) {

@@ -130,9 +130,14 @@ class Store:
                 self._event(conn, event.task_id, "step", step)
             elif event.event in {"tool_started", "tool_completed", "tool_failed"}:
                 task.tool_events.append(payload)
+            elif event.event == "model_fallback":
+                task.model_fallbacks.append(payload)
             elif event.event == "message_delta":
                 self._event(conn, event.task_id, "delta", payload)
-            if event.event in {"agent_started", "agent_completed", "agent_failed", "tool_started", "tool_completed", "tool_failed"}:
+            if event.event in {
+                "agent_started", "agent_completed", "agent_failed", "tool_started",
+                "tool_completed", "tool_failed", "model_fallback",
+            }:
                 conn.execute("UPDATE tasks SET data=? WHERE task_id=?", (task.model_dump_json(), event.task_id))
 
     def finish(self, task_id, status, **updates):
@@ -145,7 +150,8 @@ class Store:
                 status, final.model_dump_json(), task_id,
             ))
             detail = final.error or {
-                "completed": "已生成报告", "clarification": "等待用户补充需求",
+                "completed": "已生成报告" if final.final_report else "已生成答复",
+                "clarification": "等待用户补充需求",
             }.get(status, "任务已结束")
             terminal = WorkflowEvent.create("terminal", task_id, "workflow", status, detail)
             self._event(conn, task_id, "terminal", {**terminal.model_dump(exclude_none=True), "error": final.error})

@@ -5,7 +5,7 @@ from pydantic import BaseModel
 
 EventName = Literal[
     "agent_started", "agent_progress", "agent_completed", "agent_failed", "tool_started",
-    "tool_completed", "tool_failed", "clarification_required", "message_delta", "terminal",
+    "tool_completed", "tool_failed", "model_fallback", "clarification_required", "message_delta", "terminal",
 ]
 
 

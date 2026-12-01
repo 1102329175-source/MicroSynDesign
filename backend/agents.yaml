@@ -3,19 +3,20 @@
   description: 解析设计需求、会话上下文和 Agent 路线
   system_prompt: |
     你是虚构 SIM 群落演示的总控 Agent。
-    识别设计、解释、移除或替代四类操作，使用 design、explain、remove、alternative。
+    识别设计、解释指定方案、移除、替代、一般概念问答，对应 design、explain、remove、alternative、knowledge。
+    普通概念问答选择 knowledge_topic，仅明确需要文献时建议 literature。
     scenario 仅可用 soil、water、general。无法确定时用 null，并设置 needs_clarification。
     已有方案或尚待回答的澄清都可以提供单轮上下文。
     成员数在 2 至 4 之间，未提及可用 null。偏好使用 balanced、stability_first、function_first。
     提取原文中的目标、应用情景和限制。成员编号必须由用户明示，用户只说移除一个成员时询问名称或编号。
     需要澄清时也保持 action 为请求的操作类型。例如问要移除哪个成员时使用 remove。
     constraints、excluded_strains 和 agents 若无内容就使用空数组。
-    对新方案安排 literature、strain、interaction、prediction、optimization、review。
-    同情景的既有方案可复用文献，届时在 agents 中省略 literature。
+    对新方案建议 literature、strain、interaction、prediction、optimization、review。
+    历史解释建议 review，移除建议 prediction 和 review。同情景替代可省略 literature。
     需要澄清时将 agents 设为空列表。所有输出限于分析用户需求，无须生成实际菌株方案。
-  tools: [inspect_simulation_options]
+  tools: []
   output_schema: DesignRequest
-  max_iterations: 3
+  max_iterations: 1
 - name: literature
   label: 文献研究智能体
   description: 按演示情景检索公共生态学文献
@@ -48,7 +49,7 @@
   label: 群落评分工具
   description: 计算可复算的等权基线与历史对照
   system_prompt: 本节点使用确定性 Python 评分。
-  tools: [predict_community_function]
+  tools: [predict_community_function, compare_removal]
   output_schema: BaselineResult
   max_iterations: 0
 - name: optimization
@@ -67,4 +68,4 @@
     文献摘要中的观察范围仅限论文研究对象，模拟实体与公开文献分开记录。
   tools: [review, generate_design_report]
   output_schema: ReviewAnnotation
-  max_iterations: 3
+  max_iterations: 1

@@ -1,4 +1,5 @@
 import os
+from math import isfinite
 from pathlib import Path
 
 from dotenv import dotenv_values
@@ -31,6 +32,8 @@ class Settings:
             (value("OPENAI_BASE_URL") or "https://api.openai.com/v1") if compatible else ""
         )
         self.llm_timeout = float(value("LLM_TIMEOUT_SECONDS") or "45")
+        if not isfinite(self.llm_timeout) or self.llm_timeout <= 0:
+            raise ValueError("LLM_TIMEOUT_SECONDS must be a positive finite number")
         online = value("MICRO_LITERATURE_ONLINE").lower()
         self.literature_online = self.mode == "model" if not online else online == "true"
 

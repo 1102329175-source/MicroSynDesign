@@ -69,16 +69,31 @@ def test_full_flow_and_restart(tmp_path, monkeypatch):
         assert (tmp_path / "checkpoints.sqlite3").stat().st_size > 0
         last_id = [line[4:] for line in stream.splitlines() if line.startswith("id: ")][-1]
         assert "event:" not in client.get(f"/api/tasks/{task_id}/events?after={last_id}").text
+        ids = [line[4:] for line in stream.splitlines() if line.startswith("id: ")]
+        resumed = client.get(f"/api/tasks/{task_id}/events", headers={"Last-Event-ID": ids[len(ids)//2]})
+        assert [line[4:] for line in resumed.text.splitlines() if line.startswith("id: ")] == ids[len(ids)//2+1:]
 
         explained, _ = send(client, session, "为什么选这几个成员？", initial["community_id"])
         assert all(member["name"] in explained["reply"] for member in initial["members"])
+        assert explained["intermediate_results"]["plans"] == [initial]
+        assert explained["intermediate_results"]["evaluations"] == 0
         alternate, _ = send(client, session, "推荐另一个组合")
         alternate_plan = alternate["intermediate_results"]["plans"][0]
         assert alternate_plan["community_id"] != initial["community_id"]
+        assert alternate["intermediate_results"]["execution_plan"]["evidence"] == "reuse"
+        assert all(step["agent"] != "literature" for step in alternate["agent_steps"])
         member = alternate_plan["members"][0]["strain_id"]
         removed, _ = send(client, session, f"去掉{member}会怎样？")
         assert "重新归一化" in removed["reply"]
         assert member in removed["intermediate_results"]["intent"]["excluded"]
+        result = removed["intermediate_results"]
+        delta = result["removal_comparison"]
+        assert result["evaluations"] == 0 and len(result["plans"]) == 1
+        assert {m["strain_id"] for m in delta["before"]["members"]} - {member} == {
+            m["strain_id"] for m in delta["after"]["members"]
+        }
+        assert sum(m["weight"] for m in delta["after"]["members"]) == pytest.approx(1)
+        assert set(result["sensitivity"]) == {"balanced", "function_first", "stability_first"}
         assert all(
             member not in {m["strain_id"] for m in plan["members"]}
             for plan in removed["intermediate_results"]["plans"]
@@ -86,6 +101,9 @@ def test_full_flow_and_restart(tmp_path, monkeypatch):
         historic, _ = send(client, session, "为什么选这几个成员？", initial["community_id"], task_id)
         assert historic["intermediate_results"]["intent"]["excluded"] == []
         assert historic["source_task_id"] == task_id and task_id in historic["final_report"]
+        assert client.post(f"/api/sessions/{session}/tasks", json={
+            "user_requirement": "解释", "source_task_id": task_id, "focus_community_id": "missing",
+        }).status_code == 422
         another = client.post("/api/sessions").json()["session_id"]
         assert client.post(f"/api/sessions/{another}/tasks", json={
             "user_requirement": "解释", "source_task_id": task_id,
@@ -139,7 +157,9 @@ def test_clarification_stops_and_resumes_after_restart(tmp_path):
         assert plan["members"][-1]["strain_id"] not in missing["intermediate_results"]["design_request"]["excluded_strains"]
         assert not missing["tool_events"] and "event: clarification_required" in sse
         target = plan["members"][0]["strain_id"]
-        resolved, _ = send(client, session, f"就是 {target}")
+        retained, _ = send(client, session, f"保留 {target}", source=missing["task_id"], expected="clarification")
+        assert retained["intermediate_results"]["design_request"]["excluded_strains"] == []
+        resolved, _ = send(client, session, f"就是 {target}", source=missing["task_id"])
         assert resolved["intermediate_results"]["intent"]["excluded"] == [target]
         assert resolved["source_task_id"] == initial["task_id"]
         assert "重新归一化" in resolved["reply"]
@@ -166,3 +186,68 @@ def test_failing_tool_emits_terminal_and_agent_failure(tmp_path, monkeypatch):
         assert "event: tool_failed" in sse and "event: agent_failed" in sse
         assert "test execution failure" not in sse
         assert task["agent_steps"][-1]["status"] == "failed"
+
+
+def test_knowledge_stays_out_of_report_index_and_does_not_steal_design_context(tmp_path):
+    with TestClient(create_app(Settings(tmp_path))) as client:
+        session = client.post("/api/sessions").json()["session_id"]
+        designed, _ = send(client, session, "土壤养分转化，三个成员")
+        task, _ = send(client, session, "FBA 是什么？")
+        assert "化学计量" in task["reply"]
+        assert task["intermediate_results"]["execution_plan"] == {
+            "route": "knowledge", "agents": ["review"], "evidence": "none",
+        }
+        assert not task["final_report"] and "plans" not in task["intermediate_results"]
+        assert client.get(f"/api/tasks/{task['task_id']}/report").status_code == 404
+
+        cited, _ = send(client, session, "文献有哪些？")
+        assert "参考资料" in cited["reply"]
+        assert cited["intermediate_results"]["execution_plan"]["agents"] == ["literature", "review"]
+        assert [item["task_id"] for item in client.get("/api/reports").json()] == [designed["task_id"]]
+        clarified, _ = send(client, session, "移除一个成员", expected="clarification")
+        assert clarified["source_task_id"] == designed["task_id"]
+        assert "SIM-" in clarified["reply"]
+
+
+def test_review_rejects_tampered_scores_without_export(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from backend.tools.registry import TOOLS
+
+    original = TOOLS["optimize_community"]
+
+    def tamper(state, args):
+        result = original.function(state, args)
+        result.plans[0].predicted_function.overall = 42
+        return result
+
+    monkeypatch.setitem(TOOLS, "optimize_community", replace(original, function=tamper))
+    with TestClient(create_app(Settings(tmp_path))) as client:
+        session = client.post("/api/sessions").json()["session_id"]
+        task, stream = send(client, session, "土壤，三个成员", expected="failed")
+        assert not task["final_report"] and "event: message_delta" not in stream
+        assert task["agent_steps"][-1]["agent"] == "review"
+        assert "event: agent_failed" in stream
+        assert not list((tmp_path / "reports").glob("*.md"))
+
+
+def test_sim_antagonism_requires_an_explicit_fixture_marker():
+    first, second = catalog()[:2]
+    annotated = first.model_copy(update={"inhibits": [second.strain_id]})
+    edges = analyze_metabolic_interaction([annotated, second])
+    observed = [edge for edge in edges if edge.interaction_type == "antagonism"]
+    assert len(observed) == 1
+    assert observed[0].source_strain == first.strain_id
+    assert observed[0].evidence_level == "simulation" and observed[0].relation_basis == "simulation_rule"
+    assert all(edge.interaction_type != "antagonism" for edge in analyze_metabolic_interaction([first, second]))
+
+
+def test_new_design_honors_explicit_exclusion_without_removal_workflow(tmp_path):
+    with TestClient(create_app(Settings(tmp_path))) as client:
+        session = client.post("/api/sessions").json()["session_id"]
+        task, _ = send(client, session, "设计土壤模拟群落，三个成员，排除 SIM-001")
+        result = task["intermediate_results"]
+        assert result["execution_plan"]["route"] == "design"
+        assert result["intent"]["excluded"] == ["SIM-001"]
+        assert result["plans"] and all(
+            all(member["strain_id"] != "SIM-001" for member in plan["members"]) for plan in result["plans"]
+        )

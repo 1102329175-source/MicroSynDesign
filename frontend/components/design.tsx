@@ -63,11 +63,15 @@ export function Design(props: Props) {
             <div className="bubble-agent">
               <div className="avatar agent"><Bot size={19} /></div>
               <div><div className="response-title"><strong>群落设计助手</strong><Status value={task.task_status} /></div>
-                {task.reply && <Markdown>{task.reply}</Markdown>}
-                {task.task_status === "running" && !task.reply && <p className="agent-progress"><LoaderCircle className="spin" size={16} />
+                {(task.reply || task.clarification_prompt) && <Markdown>{task.reply || task.clarification_prompt || ""}</Markdown>}
+                {task.task_status === "running" && !task.reply && !task.clarification_prompt && <p className="agent-progress"><LoaderCircle className="spin" size={16} />
                   {task.agent_steps.at(-1)?.detail || "正在启动工作流…"}</p>}
                 {task.error && <p className="error-text">{task.error}</p>}
-                {task.intermediate_results.intent?.selected_by === "fallback" && <p className="muted">本轮已使用本地规则回退。</p>}
+                {task.model_fallbacks?.map((item) => <p className="muted" key={item.agent_name + item.timestamp}>
+                  {props.agents.find((agent) => agent.agent === item.agent_name)?.label ?? item.agent_name} · {item.detail}
+                </p>)}
+                {!task.model_fallbacks?.length && task.intermediate_results.intent?.selected_by === "fallback" &&
+                  <p className="muted">本轮已使用本地规则回退。</p>}
                 <ToolLog task={task} agents={props.agents} />
                 <button className="text-button" onClick={() => props.onSelect(task)}>在侧栏查看此任务</button>
               </div>
@@ -77,7 +81,7 @@ export function Design(props: Props) {
         <div className="chat-bottom">
           {props.disconnected && <div className="error-text" role="status">实时连接中断，正在恢复任务状态。</div>}
           {props.error && <div className="error-text" role="alert">{props.error}</div>}
-          {props.active?.task_status === "completed" && <div className="quick-actions">
+          {props.active?.task_status === "completed" && plans.length > 0 && <div className="quick-actions">
             {["为什么选这几个成员？", "移除一个成员会怎样？", "推荐另一个组合"].map((text) =>
               <button key={text} onClick={() => props.changeDraft(text)}>{text}</button>)}
             {props.active.task_id !== latest?.task_id &&
@@ -107,11 +111,14 @@ export function Design(props: Props) {
           <ol className="agent-list">{props.agents.map((agent) => {
             const state = props.active?.agent_steps.filter((s) => s.agent === agent.agent).at(-1);
             const stopped = state?.status === "running" && props.active?.task_status !== "running";
+            const planned = props.active?.intermediate_results.execution_plan?.agents;
+            const skipped = !state && agent.agent !== "master" && planned && !planned.includes(agent.agent);
             return <li key={agent.agent} className={stopped ? "" : state?.status || ""}>
               <i>{state?.status === "completed" ? <Check size={14} /> :
                 state?.status === "failed" ? <CircleAlert size={14} /> :
                 state?.status === "running" && !stopped ? <LoaderCircle className="spin" size={15} /> : <Circle size={12} />}</i>
-              <div><strong>{agent.label}</strong><span>{stopped ? "任务已停止" : state?.detail ?? agent.description}</span></div>
+              <div><strong>{agent.label}</strong><span>{stopped ? "任务已停止" :
+                state?.detail ?? (skipped ? "本任务未调度" : agent.description)}</span></div>
             </li>;
           })}</ol>
           {!!plans.length && props.plan && <section className="inspector-results">

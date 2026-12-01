@@ -54,13 +54,17 @@ def test_europe_pmc_topic_metadata_classification_and_offline_fallback(monkeypat
     assert online.papers[0].abstract.startswith("We measured")
     assert online.papers[0].study_object == "土壤生态样本"
     assert online.papers[0].study_type == "experimental_abstract"
+    assert online.papers[0].study_type_basis == "heuristic"
+    assert online.papers[0].original_url == online.papers[0].url
     assert online.papers[0].evidence_level == "literature_background"
     assert online.papers[1].study_type == "method_background"
+    assert online.papers[1].study_type_basis == "metadata"
     assert online.papers[1].url.endswith("/article/MED/100")
     available = False
     fallback = asyncio.run(search_literature(True, ["soil ecology"]))
     assert fallback.retrieval == "fallback" and fallback.papers == list(bibliography())
     assert fallback.keywords == ["soil ecology"]
+    assert fallback.retrieval_issue == "timeout"
 
 
 def test_legacy_configuration_and_explicit_demo(monkeypatch, tmp_path):
@@ -121,7 +125,6 @@ def test_deepseek_parallel_tools_report_and_stream(monkeypatch, tmp_path):
         "search_literature": {"paper_indices": [0, 40]},
         "query_strain": {"priority_ids": ["SIM-001", "SIM-999"]},
         "analyze_metabolic_interaction": {"focus": ["exchange", "antagonism"]},
-        "review": {"emphasis": ["weights", "simulation"]},
     }
 
     async def retrieve(request):
@@ -139,19 +142,22 @@ def test_deepseek_parallel_tools_report_and_stream(monkeypatch, tmp_path):
         body = json.loads(request.content)
         assert body["stream"] and body["model"] == "deepseek-flash"
         assert body["thinking"] == {"type": "disabled"}
-        tools = [item["function"]["name"] for item in body["tools"]]
+        tools = [item["function"]["name"] for item in body.get("tools", [])]
         assert body["messages"][0]["role"] == "system"
-        if tools == ["inspect_simulation_options"]:
+        if not tools:
             assert body["response_format"] == {"type": "json_object"}
             user_payload = json.loads(body["messages"][1]["content"])
+            if "audit" in user_payload:
+                assert user_payload["audit"]["checks"]
+                return completion({"emphasis": ["weights", "simulation"]})
             if user_payload["user_requirement"].startswith("为什么"):
                 assert user_payload["can_reuse_papers"] and user_payload["focus"]["members"]
                 return completion(request_data(
                     action="explain", agents=["strain", "interaction", "prediction", "optimization", "review"],
                 ))
-            return completion(request_data())
+            return completion(request_data(agents=["review"]))
 
-        if "tool_choice" in body:
+        if isinstance(body.get("tool_choice"), dict):
             name = body["tool_choice"]["function"]["name"]
             assert name in tools
             if name == "query_strain":
@@ -169,6 +175,7 @@ def test_deepseek_parallel_tools_report_and_stream(monkeypatch, tmp_path):
         )
         seen_tools.append(name)
         assert body["response_format"] == {"type": "json_object"}
+        assert body["tool_choice"] == "none"
         return completion(lists[name])
 
     stub_client(monkeypatch, retrieve)
@@ -186,7 +193,7 @@ def test_deepseek_parallel_tools_report_and_stream(monkeypatch, tmp_path):
         assert "潜在拮抗" not in result["interaction_explanation"]
         assert result["scoring_version"] in task["final_report"]
         assert result["audit_emphasis"]
-        assert len(calls) == 9 and set(seen_tools) == set(lists)
+        assert len(calls) == 8 and set(seen_tools) == set(lists)
 
         records = sse_records(stream)
         groups = {}
@@ -204,12 +211,15 @@ def test_deepseek_parallel_tools_report_and_stream(monkeypatch, tmp_path):
         completed = [entry["agent_name"] for entry in groups["agent_completed"]]
         assert {"literature", "strain"} == set(completed[1:3]) and completed[3] == "interaction"
         follow_up, _ = send(client, session, "为什么选这些成员？")
-        assert "literature" not in follow_up["intermediate_results"]["agent_plan"]
-        assert all(event["tool"] != "search_literature" for event in follow_up["tool_events"])
+        assert follow_up["intermediate_results"]["agent_plan"] == ["review"]
+        assert [event["tool"] for event in follow_up["tool_events"] if event["event"] == "tool_completed"] == [
+            "review", "generate_design_report",
+        ]
+        assert len(calls) == 9
         assert follow_up["intermediate_results"]["literature"] == result["literature"]
 
 
-@pytest.mark.parametrize("failure", ["http", "schema"])
+@pytest.mark.parametrize("failure", ["http", "schema", "json", "truncated", "filtered"])
 def test_master_fallback_uses_local_tools_without_repeated_model_requests(monkeypatch, tmp_path, failure):
     model_environment(monkeypatch)
     monkeypatch.setenv("MICRO_LITERATURE_ONLINE", "false")
@@ -218,14 +228,24 @@ def test_master_fallback_uses_local_tools_without_repeated_model_requests(monkey
     def retrieve(request):
         nonlocal count
         count += 1
-        return httpx.Response(503) if failure == "http" else completion(request_data(scenario="undefined"))
+        if failure == "http":
+            return httpx.Response(503)
+        if failure == "json":
+            return httpx.Response(200, content=b"invalid JSON")
+        if failure == "truncated":
+            return httpx.Response(200, headers={"Content-Type": "text/event-stream"},
+                                  text='data: {"choices":[{"delta":{"content":"unfinished"}}]}\n\n')
+        if failure == "filtered":
+            return httpx.Response(200, json={"choices": [{"finish_reason": "content_filter"}]})
+        return completion(request_data(scenario="undefined"))
 
     stub_client(monkeypatch, retrieve)
     with TestClient(create_app(Settings(tmp_path))) as client:
         session = client.post("/api/sessions").json()["session_id"]
         task, stream = send(client, session, "通用互补，三个成员")
         assert task["intermediate_results"]["intent"]["selected_by"] == "fallback"
-        assert count == 1 and "使用本地结果" in stream
+        assert count == 1 and "event: model_fallback" in stream
+        assert task["model_fallbacks"][0]["agent_name"] == "master"
         assert task["intermediate_results"]["plans"]
 
 
@@ -269,3 +289,24 @@ def test_llm_timeout_is_sanitized(monkeypatch, tmp_path):
                 )
 
     asyncio.run(request())
+
+
+@pytest.mark.parametrize("name,arguments", [
+    ("unregistered", "{}"),
+    ("search_literature", '{"keywords":["not-allowed"]}'),
+    ("search_literature", "[]"),
+])
+def test_invalid_tool_calls_are_rejected_before_execution(name, arguments):
+    from backend.agents.runner import AgentRun
+    from backend.llm.client import Completion, FunctionCall
+
+    class FakeModel:
+        async def complete(self, *args, **kwargs):
+            return Completion(calls=[FunctionCall(id="test", name=name, arguments=arguments)])
+
+    events = []
+    runner = AgentRun("literature", {"task_id": "fixture"}, events.append, FakeModel())
+    assert asyncio.run(runner.annotate({}, "search_literature")) is None
+    assert not runner.tool_results
+    assert any(event["event"] == "model_fallback" for event in events)
+    assert not any(event["event"] == "tool_started" for event in events)

@@ -1,16 +1,17 @@
 from typing import Annotated, Literal
 from urllib.parse import urlparse
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
 Scenario = Literal["soil", "water", "general"]
-Action = Literal["design", "explain", "remove", "alternative"]
+Action = Literal["design", "explain", "remove", "alternative", "knowledge"]
 Relation = Literal["exchange", "complement", "competition", "antagonism", "unknown"]
 TaskStatus = Literal["running", "completed", "cancelled", "failed", "clarification"]
 AgentKey = Literal["master", "literature", "strain", "interaction", "prediction", "optimization", "review"]
 ModelStrainID = Annotated[str, Field(pattern=r"^SIM-[0-9]{3}$")]
 Preference = Literal["balanced", "stability_first", "function_first"]
 EvidenceTopic = Literal["source", "interaction", "weights", "simulation"]
+KnowledgeTopic = Literal["simulation", "scoring", "interaction", "evidence", "workflow", "modeling", "ecology"]
 SearchKeyword = Literal[
     "soil ecology", "nutrient cycling", "aquatic ecology", "functional diversity",
     "community assembly", "ecological modeling", "community dynamics", "reproducibility",
@@ -33,11 +34,42 @@ class DesignRequest(StructuredOutput):
     needs_clarification: bool
     clarification_question: str | None = Field(default=None, max_length=240)
     agents: list[AgentKey] = Field(default_factory=list, max_length=7)
+    knowledge_topic: KnowledgeTopic | None = None
 
     @field_validator("constraints", "excluded_strains", "agents", mode="before")
     @classmethod
     def empty_optional_list(cls, value):
         return [] if value is None else value
+
+
+class ExecutionPlan(StructuredOutput):
+    route: Literal["design", "explain", "remove", "alternative", "knowledge", "clarification"]
+    agents: list[AgentKey]
+    evidence: Literal["search", "reuse", "none"]
+
+    @model_validator(mode="after")
+    def enforce_route(self):
+        if self.route in {"design", "alternative"}:
+            if self.evidence not in ({"search"} if self.route == "design" else {"search", "reuse"}):
+                raise ValueError("Invalid design evidence path")
+            expected = (["literature"] if self.evidence == "search" else []) + [
+                "strain", "interaction", "prediction", "optimization", "review",
+            ]
+        elif self.route == "clarification":
+            expected = []
+            if self.evidence != "none":
+                raise ValueError("Clarification cannot read evidence")
+        elif self.route == "knowledge":
+            if self.evidence == "reuse":
+                raise ValueError("Knowledge cannot inherit design evidence")
+            expected = (["literature"] if self.evidence == "search" else []) + ["review"]
+        else:
+            if self.evidence != "reuse":
+                raise ValueError("Historical comparisons need source evidence")
+            expected = (["prediction"] if self.route == "remove" else []) + ["review"]
+        if self.agents != expected:
+            raise ValueError("Agent sequence is inconsistent with the validated route")
+        return self
 
 
 class LiteratureAnnotation(StructuredOutput):
@@ -73,6 +105,8 @@ class Strain(BaseModel):
     metabolic_features: StrainFeatures
     pathways: list[str]
     literature_refs: list[str]
+    inhibits: list[ModelStrainID] = Field(default_factory=list)
+    is_simulation: Literal[True] = True
     evidence_level: Literal["simulation"] = "simulation"
 
 
@@ -84,15 +118,27 @@ class Paper(BaseModel):
     source: str
     abstract: str = ""
     study_object: str = ""
-    study_type: Literal["method_background", "experimental_abstract", "unverified"] = "method_background"
+    study_type: Literal["method_background", "original_research", "experimental_abstract", "unverified"] = "method_background"
+    study_type_basis: Literal["curated", "metadata", "heuristic", "unknown"] = "curated"
     evidence_note: str = ""
     evidence_level: Literal["literature_background"] = "literature_background"
+
+    @computed_field
+    @property
+    def evidence_source(self) -> str:
+        return self.source
+
+    @computed_field
+    @property
+    def original_url(self) -> str:
+        return self.url
 
     @field_validator("url")
     @classmethod
     def validate_url(cls, value: str) -> str:
         parsed = urlparse(value)
-        if parsed.scheme != "https" or parsed.hostname not in {"doi.org", "europepmc.org"}:
+        if (parsed.scheme != "https" or parsed.netloc not in {"doi.org", "europepmc.org"}
+                or not parsed.path.strip("/") or parsed.fragment):
             raise ValueError("Unsupported reference URL")
         return value
 
@@ -103,6 +149,7 @@ class LiteratureResult(BaseModel):
     keywords: list[SearchKeyword] = Field(default_factory=list)
     query: str | None = None
     highlighted: list[int] = Field(default_factory=list)
+    retrieval_issue: Literal["timeout", "http_error", "invalid_response", "empty_results", "network"] | None = None
 
 
 class Candidate(BaseModel):
@@ -119,6 +166,7 @@ class Interaction(BaseModel):
     evidence: str
     confidence: float | None = Field(default=None, ge=0, le=1)
     evidence_level: Literal["simulation"] = "simulation"
+    relation_basis: Literal["simulation_rule"] = "simulation_rule"
 
 
 class Intent(BaseModel):
@@ -144,6 +192,16 @@ class Scores(BaseModel):
     evidence_level: Literal["simulation"] = "simulation"
 
 
+class ScoreInputs(BaseModel):
+    version: str
+    activity_by_member: dict[str, float]
+    weighted_activity: float
+    role_diversity: float
+    interaction_index: float
+    minimum_weight: float
+    stability_weight: float
+
+
 class Community(BaseModel):
     community_id: str
     name: str
@@ -155,6 +213,14 @@ class Community(BaseModel):
     stability_assessment: str
     design_rationale: str
     evidence_level: Literal["simulation"] = "simulation"
+    score_inputs: ScoreInputs | None = None
+
+
+class RemovalComparison(BaseModel):
+    removed: ModelStrainID
+    before: Community
+    after: Community
+    comparison: str
 
 
 class BaselineResult(StructuredOutput):
@@ -194,6 +260,7 @@ class Task(BaseModel):
     task_status: TaskStatus
     agent_steps: list[dict] = Field(default_factory=list)
     tool_events: list[dict] = Field(default_factory=list)
+    model_fallbacks: list[dict] = Field(default_factory=list)
     intermediate_results: dict = Field(default_factory=dict)
     final_report: str | None = None
     created_at: str

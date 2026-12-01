@@ -11,6 +11,8 @@ next-env.d.ts
 workspace/
 .cache/
 .vscode/
-/docs/
+/docs/IMPLEMENTATION_PLAN.md
+/docs/PHASE_2_IMPLEMENTATION.md
+/docs/WORK_OUTLINE.md
 /refs/
 /MicroSynDesign工作交接说明文档.md

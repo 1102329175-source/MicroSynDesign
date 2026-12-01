@@ -7,13 +7,33 @@ import httpx
 from pydantic import TypeAdapter, ValidationError
 
 from backend.config import ROOT
-from backend.schemas import Intent, LiteratureResult, Paper, SearchKeyword, Strain
+from backend.schemas import Intent, KnowledgeTopic, LiteratureResult, Paper, SearchKeyword, Strain
 
 DEFAULT_KEYWORDS: dict[str, list[SearchKeyword]] = {
     "soil": ["soil ecology", "nutrient cycling"],
     "water": ["aquatic ecology", "community dynamics"],
     "general": ["functional diversity", "community assembly"],
 }
+KNOWLEDGE: dict[KnowledgeTopic, str] = {
+    "simulation": "Simulation 表示这里的档案、接口与数值均为演示数据。角色和权重用于检验工作流以及比较规则效果。",
+    "scoring": "功能规则分由虚构活性、角色多样度和互作指数合成。稳定性指标由权重均衡与互作指数合成。它们用于同一模拟设定下的比较。",
+    "interaction": "互作网络用有向边标记抽象输出与输入的匹配，用竞争边标记共享输入。模拟拮抗依赖档案中明确提供的演示标记。",
+    "evidence": "DOI 是用于追溯文献的标识。摘要分类可能来自公开文献类型或文本线索。核对实验结论需要查阅原始文章和研究条件。",
+    "workflow": "Master 选择任务路径，专业 Agent 调用注册工具。Review 核对来源与计算证据，LangGraph 记录状态，SQLite 保存会话和事件。",
+    "modeling": "GSMM 表示基因组尺度代谢网络。FBA 根据化学计量约束和给定目标分析可行通量。本工作台的 SIM 规则分属于另一种演示计算。",
+    "ecology": "微生物群落是一组共享环境的微生物。成员之间的关系可从资源使用、生态位和群落变化等角度描述。本工作台支持这些概念及项目用法的简要解释。",
+}
+
+
+def answer_knowledge(topic: KnowledgeTopic, literature: LiteratureResult) -> str:
+    paragraphs = [KNOWLEDGE[topic]]
+    if literature.papers:
+        selected = literature.highlighted or list(range(min(3, len(literature.papers))))
+        papers = [literature.papers[index] for index in selected]
+        source = "Europe PMC" if literature.retrieval == "online" else "本地方法书目"
+        citations = "\n".join(f"- [{p.title.replace('[', '(').replace(']', ')')}]({p.url})" for p in papers)
+        paragraphs.append(f"参考资料（{source}）\n\n{citations}")
+    return "\n\n".join(paragraphs)
 
 
 @lru_cache
@@ -61,18 +81,23 @@ def _paper_from_row(row: dict) -> Paper | None:
     abstract = " ".join(abstract.split())[:2000]
     text = f"{title} {abstract}".lower()
     pub_types = " ".join((row.get("pubTypeList") or {}).get("pubType") or []).lower()
-    if "review" in pub_types or re.search(r"\b(we review|this review|perspective)\b", text):
-        category = "method_background"
+    if "review" in pub_types:
+        category, basis = "method_background", "metadata"
+    elif "research article" in pub_types:
+        category, basis = "original_research", "metadata"
+    elif re.search(r"\b(we review|this review|perspective)\b", text):
+        category, basis = "method_background", "heuristic"
     elif re.search(r"\b(we measured|we sampled|we observed|experimentally|our experiments)\b", text):
-        category = "experimental_abstract"
+        category, basis = "experimental_abstract", "heuristic"
     else:
-        category = "unverified"
+        category, basis = "unverified", "unknown"
     study_object = "土壤生态样本" if "soil" in text else (
         "水环境生态样本" if "aquatic" in text or "freshwater" in text else "微生物群落"
     )
     notes = {
         "method_background": "综述或方法背景。",
-        "experimental_abstract": "摘要有观测或实验表述，证据范围限该论文对象。",
+        "original_research": "提供方元数据将其标记为原始研究。",
+        "experimental_abstract": "摘要启发式分类。文本有观测或实验表述，证据范围限该论文对象。",
         "unverified": "仅保留元数据与摘要。研究类型需查阅全文。",
     }
     topic_labels = {
@@ -80,11 +105,12 @@ def _paper_from_row(row: dict) -> Paper | None:
         "community assembly": "群落组装", "community dynamics": "群落动态",
     }
     topics = [label for key, label in topic_labels.items() if key in text]
-    evidence_note = notes[category] + (" 标题或摘要涉及" + "、".join(topics) + "。" if topics else "")
+    note = ("标题与摘要启发式分类。" if basis == "heuristic" and category == "method_background" else "")
+    evidence_note = note + notes[category] + (" 标题或摘要涉及" + "、".join(topics) + "。" if topics else "")
     return Paper(
         title=title, doi=doi, url=url, year=str(row.get("pubYear") or ""),
         source="Europe PMC 元数据", abstract=abstract, study_object=study_object,
-        study_type=category, evidence_note=evidence_note,
+        study_type=category, study_type_basis=basis, evidence_note=evidence_note,
     )
 
 
@@ -108,11 +134,21 @@ async def search_literature(online: bool, keywords: list[SearchKeyword]) -> Lite
             rows = response.json()["resultList"]["result"]
         results = {}
         for row in rows[:6]:
-            paper = _paper_from_row(row)
+            try:
+                paper = _paper_from_row(row)
+            except (ValueError, TypeError, AttributeError):
+                continue
             if paper:
                 results.setdefault(paper.url.lower(), paper)
         if results:
             return LiteratureResult(papers=list(results.values()), retrieval="online", keywords=keywords, query=query)
-    except (httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError, ValidationError):
-        pass
-    return LiteratureResult(papers=papers, retrieval="fallback", keywords=keywords, query=query)
+        issue = "invalid_response" if rows else "empty_results"
+    except httpx.TimeoutException:
+        issue = "timeout"
+    except httpx.HTTPStatusError:
+        issue = "http_error"
+    except httpx.HTTPError:
+        issue = "network"
+    except (ValueError, TypeError, KeyError, AttributeError, ValidationError):
+        issue = "invalid_response"
+    return LiteratureResult(papers=papers, retrieval="fallback", keywords=keywords, query=query, retrieval_issue=issue)

@@ -42,9 +42,12 @@ export interface TaskSummary {
 export interface Task extends TaskSummary {
   agent_steps: Step[]; final_report: string | null; reply: string | null;
   tool_events?: ToolEvent[];
+  model_fallbacks?: WorkflowEvent[];
+  clarification_prompt?: string;
   intermediate_results: {
     plans?: Community[]; strains?: Strain[]; evaluations?: number; comparison?: string;
     intent?: { selected_by: "rules" | "model" | "fallback" };
+    execution_plan?: { route: string; agents: string[] };
     literature?: { papers: Paper[]; retrieval: string };
   };
 }

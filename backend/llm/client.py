@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from backend.config import Settings
 
 logger = logging.getLogger("uvicorn.error.microsyn.model")
+MAX_RESPONSE_SIZE = 250_000
 
 
 class ModelError(Exception):
@@ -39,7 +40,7 @@ class LLMClient:
         self.http = http
 
     async def complete(
-        self, messages: list[dict], *, tools: list[dict], choice: dict | None,
+        self, messages: list[dict], *, tools: list[dict], choice: dict | str | None,
         json_output: bool, agent: str, task_id: str, on_response: Callable[[], None],
     ) -> Completion:
         settings = self.settings
@@ -87,10 +88,14 @@ class LLMClient:
         calls = {}
         size = 0
         if "text/event-stream" not in response.headers.get("content-type", ""):
-            await response.aread()
-            row = response.json()["choices"][0]
-            if row.get("finish_reason") == "length":
-                raise ValueError("Truncated completion")
+            body = bytearray()
+            async for chunk in response.aiter_bytes():
+                if len(body) + len(chunk) > MAX_RESPONSE_SIZE:
+                    raise ValueError("Oversized model response")
+                body.extend(chunk)
+            row = json.loads(body)["choices"][0]
+            if row.get("finish_reason") not in {None, "stop", "tool_calls"}:
+                raise ValueError("Incomplete completion")
             message = row["message"]
             notify()
             return Completion(content=message.get("content") or "", calls=[
@@ -106,7 +111,7 @@ class LLMClient:
             if data == "[DONE]":
                 break
             size += len(data)
-            if size > 250_000:
+            if size > MAX_RESPONSE_SIZE:
                 raise ValueError("Oversized model response")
             rows = json.loads(data).get("choices", [])
             if not rows:

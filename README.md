@@ -1,6 +1,8 @@
 # MicroSynDesign · 微群智设
 
-面向科研流程和竞赛演示的本地 Web 原型。DeepSeek 总控 Agent 将自然语言转成结构化需求。需要补充信息时，工作流暂停并发出澄清问题。完整需求触发文献与档案并行检索、互作分析、确定性评分和审核，最后生成 Markdown 报告。模拟实体、抽象接口、相对权重和规则分数均标为 **Simulation**。
+面向科研流程和竞赛演示的本地 Web 原型。DeepSeek Master Agent 将自然语言转化为受约束的执行计划。工作台支持新建设计、解释历史方案、移除对照、推荐替代和概念问答。完整设计并行检索文献与档案，经互作分析、规则评分和审核生成 Markdown。模拟实体、抽象接口、相对权重和规则分数均标为 **Simulation**。
+
+[完整技术文档](docs/TECHNICAL_DOCUMENTATION.md) · [开发路线图](docs/DEVELOPMENT_ROADMAP.md) · [第三阶段架构审查](docs/PHASE_3_ARCHITECTURE_REVIEW.md)
 
 ## Windows 一键启动
 
@@ -24,14 +26,16 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\start.ps1
 在任务侧栏查看 Agent 状态，在对话中展开真实工具调用记录。使用 Demo 规则时，示例评估 240 个成员与权重组合，保留 3 个方案。第一方案由晨屿、岚桥、青砾组成，模拟权重为 40%、30%、30%，功能规则分 92.40，稳定性指标 95.00，综合分 94.22。
 
 1. 打开「互作网络」，切换「接口交换图」。点选节点或边检查规则，也可展开「节点与边列表」。
-2. 回到当前会话，依次发送“为什么选这几个成员？”“推荐另一个组合”“移除一个成员会怎样？”。收到澄清问题后回复所选成员的名称或 SIM 编号，系统会按同一历史方案计算移除对照。
+2. 回到当前会话，解释、推荐替代或移除成员。解释沿用原方案及分数。收到移除澄清后回复所选成员名或 SIM 编号，系统重算同一方案的移除前后指标。
 3. 在「设计报告中心」打开对应任务并下载 Markdown。在「菌株知识库」按名称、编号或角色搜索模拟档案。
 
-启动后可运行 HTTP 演示脚本。脚本向本地工作区写入一条演示会话和四次运行，并验证同源代理、SSE、追问与导出。
+用 `LLM_PROVIDER=demo` 启动后可运行 HTTP 演示脚本。它验证六轮任务，包括澄清、替代和概念问答。启用 DeepSeek 时可用 `--live` 验证最小真实流程。
 
 ```powershell
 uv run --locked python scripts/demo.py
 ```
+
+第三阶段以 `deepseek-flash` 完成真实联调，Europe PMC 在该次验证中在线返回。环境切换、隔离工作区与端口说明见 [技术文档](docs/TECHNICAL_DOCUMENTATION.md#第十五章-部署与开发环境)。
 
 ## 可选配置
 
@@ -61,4 +65,4 @@ npm --prefix frontend run typecheck
 npm --prefix frontend run build
 ```
 
-计算层提供 `SimulationScorer` 接口和规则版本 `simulation-v1`。分数用于演示比较。论文摘要中的观察属于原始研究对象。架构参考和依赖来源见 [第三方声明](THIRD_PARTY_NOTICES.md)。
+计算层提供 `SimulationScorer` 和 `SimulationOptimizer` 接口。报告保存评分版本、可复算输入和偏好对照。论文摘要中的观察限于原始研究对象。架构参考和依赖来源见 [第三方声明](THIRD_PARTY_NOTICES.md)。

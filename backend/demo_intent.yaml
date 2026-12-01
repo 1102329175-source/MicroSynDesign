@@ -5,7 +5,15 @@ scene_terms:
 action_terms:
   remove: [去掉, 移除, 排除, 删掉, 剔除, 拿掉, remove, exclude]
   alternative: [另一个, 另外, 替代, alternative, 换一组]
+  knowledge: [是什么, 什么是, 概念, 科普, 原理, 文献有哪些, 推荐文献, definition, what is]
   explain: [为什么, 理由, 解释, why]
+knowledge_terms:
+  simulation: [simulation, 模拟, "sim-"]
+  scoring: [评分, 稳定性指标, score]
+  interaction: [互作, 喂养, 竞争, 拮抗]
+  evidence: [证据, 文献, 摘要, doi]
+  workflow: [agent, 工作流, 智能体]
+  modeling: [fba, gsmm, 代谢模型]
 preference_terms:
   stability_first: [稳定, stability]
   function_first: [功能优先, function first]

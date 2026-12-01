@@ -1,0 +1,478 @@
+# MicroSynDesign（微群智设）技术文档
+
+- **适用版本** 第三阶段开发版，FastAPI 应用版本 0.3.0
+- **核对日期** 2026 年 12 月 1 日
+- **维护范围** 本地工作台、Agent 调度、SIM 计算、证据审核与任务记录
+
+本指南面向开发人员、数学与生命科学方向的科研人员、项目交接成员及技术答辩人员。章节中的 **Implemented** 表示代码已接入，**Partial** 表示实现范围或外部联调有明确限制，**Planned** 表示后续工作。
+
+## 第一章 项目概述
+
+项目英文名称为 **MicroSynDesign**。它是用于功能型微生物群落理论设计、科研流程展示和竞赛技术答辩的 AI4S 软件原型。用户可以提出一个模拟设计目标，查看 Agent 工具记录和可追溯报告，也可以解释已有方案、比较指定成员的移除效果、搜索替代模拟组合或询问概念。
+
+当前阶段运行 **Simulation**。内置 SIM 档案、抽象接口、相对权重和数值评价用于验证工作流及比较规则。公开文献提供背景及带出处的摘要记录，实验观察的适用范围限原研究对象。部署面向单机开发与展示。真实档案治理、代谢模型与实验数据接入属于 **Planned**，须逐项明确适用范围、来源和验收依据。
+
+## 第二章 总体技术架构
+
+```mermaid
+flowchart LR
+  U["用户"] --> F["Next.js 工作台"]
+  F -->|"同源 HTTP 与 SSE"| A["FastAPI"]
+  A --> M["LangGraph Master Agent"]
+  M --> S["专业 Agent 与确定性节点"]
+  M --> L["DeepSeek Chat Completions"]
+  S --> L
+  S --> P["Tool Registry 与 Python 工具"]
+  P --> D["SIM 档案与本地书目"]
+  P --> E["Europe PMC"]
+  P --> R["Review 与 Markdown 报告"]
+  A --> Q["SQLite 会话、任务和事件"]
+  M --> C["SQLite Checkpointer"]
+  R --> Q
+  R --> W["工作区报告文件"]
+  Q --> F
+```
+
+| 层 | 实际实现 |
+| --- | --- |
+| 前端 | Next.js App Router 的单页工作台，React 管理视图、会话与选择，Cytoscape.js 绘制网络 |
+| API | FastAPI 应用生命周期持有模型 HTTP client、LangGraph Checkpointer 和任务进程内映射 |
+| Agent | YAML 定义职责与权限，Master 将模型建议编译为类型化计划，LangGraph 执行既有节点 |
+| 模型 | 服务器通过 HTTPX 连接 OpenAI 兼容 Chat Completions 接口 |
+| 数据 | SIM 与书目 JSON 随项目分发，SQLite 持久化会话、任务、事件和图检查点 |
+| 科学计算 | Python 枚举、模拟边匹配、评分和审核，配置经过 Pydantic 校验 |
+| 通信 | Next.js 将 `/api/*` 重写到后端，EventSource 订阅 SSE，终态回读 Task JSON |
+
+## 第三章 技术栈及选型依据
+
+| 技术 | 状态与项目职责 |
+| --- | --- |
+| Next.js 16.4.6 | Implemented。提供 App Router、开发服务器、生产构建与 API rewrite |
+| React 19.3.1 | Implemented。工作台组件、事件订阅生命周期、当前会话与方案状态 |
+| TypeScript 5.9.3 | Implemented。记录前端数据契约、图元素类型与构建检查 |
+| Tailwind CSS | 当前使用 `globals.css` 管理响应式布局和视觉样式，Tailwind CSS 未纳入构建 |
+| Cytoscape.js 3.35.0 | Implemented。将结构化成员和互作转成可交互网络 |
+| Python 3.12.13 | Implemented。锁定的本机验证环境。项目声明 Python 3.11 或更新版本 |
+| FastAPI 0.165.0 | Implemented。输入校验、错误分支、SSE、报告下载及 OpenAPI |
+| LangGraph 1.2.24 | Implemented。StateGraph、条件分流、并行汇合及进程间可读取的检查点 |
+| LangChain | `langchain-core` 1.8.5 作为传递依赖。应用的模型通信由 HTTPX 实现 |
+| DeepSeek | Implemented。非思考模式的 `deepseek-flash`、JSON 输出和 Function Calling |
+| Pydantic 2.14.4 | Implemented。请求、计划、科学产物、工具参数和模型输出校验 |
+| SQLite 3.53.1 | Implemented。本机 Python 链接版本。两个数据库分别持久化业务与图状态 |
+| Europe PMC | Partial。主题检索和摘要解析已接入，在线可用性取决于网络，失败时带原因回退 |
+| NumPy、Pandas、Scikit-learn | 当前评分与枚举使用 Python 标准库，这三项未纳入实现 |
+
+精确依赖以 `uv.lock` 和 `frontend/package-lock.json` 为准。表中的版本为本机核对值。
+
+## 第四章 项目目录结构
+
+```text
+backend/
+  main.py                   FastAPI、任务执行器、事件流、下载
+  config.py                 配置优先级、模型与在线检索模式
+  schemas.py                Pydantic 数据契约
+  workflow.py               DesignState、节点和路由
+  agents.yaml               Agent 提示词、工具与输出绑定
+  demo_intent.yaml           Demo 识别词表
+  agents/registry.py        YAML 加载和 Schema 关联
+  agents/runner.py          模型会话、参数校验、单节点工具执行
+  llm/client.py             Chat Completions、流式分段和错误映射
+  tools/registry.py         ToolSpec、模型可见性和上下文适配
+  tools/intent.py           规则解析、约束核对、执行计划
+  tools/knowledge.py        SIM 档案、书目、Europe PMC、概念答复
+  tools/computation.py      模拟互作、评分输入、敏感性、组合枚举
+  tools/report.py           证据审核和 Markdown
+  simulation.py            评分配置校验
+  simulation.yaml          版本、评分系数、偏好和网格
+  events.py, store.py       事件 Schema 与 SQLite
+frontend/
+  app/page.tsx              导航、工作区视图与历史任务联动
+  app/layout.tsx            页面元数据与全局样式入口
+  app/globals.css           样式和断点
+  components/               总览、对话、工具记录与网络
+  hooks/use-session.ts      会话读写、EventSource 与终态回读
+  lib/api.ts                数据类型和 fetch 适配
+  next.config.ts            API 同源 rewrite
+data/
+  demo/strains.json         虚构 SIM 档案
+  knowledge/bibliography.json 本地公开方法书目
+tests/                      pytest 与 HTTPX Mock
+scripts/
+  start.ps1                 Windows 依赖安装和服务启动
+  demo.py                   同源 HTTP 验收和最小真实模型联调
+docs/                       技术文档、路线图与架构审查
+workspace/                  运行产生的数据库、报告和日志
+```
+
+`workspace/` 在实际运行时创建或由 `MICRO_WORKSPACE` 指向独立工作区。根目录还包含 `.env.example`、`.python-version`、`pyproject.toml`、README 和第三方声明。内部实施计划、参考资料与运行产物由 `.gitignore` 排除。
+
+## 第五章 LLM 模型接入
+
+真实模型配置示例，凭证由本地环境注入。
+
+```dotenv
+LLM_PROVIDER=deepseek
+LLM_BASE_URL=https://api.deepseek.com
+LLM_MODEL=deepseek-flash
+LLM_API_KEY=
+LLM_TIMEOUT_SECONDS=45
+MICRO_LITERATURE_ONLINE=
+MICRO_WORKSPACE=workspace
+```
+
+操作系统环境覆盖根目录 `.env`。优先读取 `LLM_API_KEY`，DeepSeek 也可读取 `DEEPSEEK_API_KEY`。兼容模式读取旧的 `OPENAI_API_KEY`、`OPENAI_MODEL`、`OPENAI_BASE_URL`，可显式设置 `LLM_PROVIDER=openai-compatible`。设置 `LLM_PROVIDER=demo` 或缺少有效模型配置时使用 Demo。在线文献开关另行控制，留空时按模型模式判断。
+
+`LLMClient.complete` 通过 `POST {base_url}/chat/completions` 发送 `model`、`messages`、`stream=true` 和 `max_tokens=2048`。DeepSeek 额外发送 `thinking.type=disabled`。最终结构化轮次发送 `response_format.type=json_object`，System Prompt 附目标 Pydantic JSON Schema。Function Calling 时，Runner 发送当前 Agent 的可见工具 Schema，并在下一轮存入一条 assistant 工具调用消息以及逐条有匹配 `tool_call_id` 的 tool 消息。 [DeepSeek Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion/) · [Function Calling](https://api-docs.deepseek.com/guides/tool_calls/)
+
+HTTPX 对远端 SSE 按索引拼接 `delta.tool_calls`，并累计文本片段。兼容端点的非 SSE JSON 也走响应上限与终止状态检查。超时、HTTP 错误、断连、非法 JSON、截断内容、非允许工具、非法参数与输出 Schema 不匹配映射为安全错误。本阶段默认不自动重试，每个 Agent 有有限轮次，工具响应轮次按需执行。模型失败由安全的规则或确定性产物降级，Python 工具或审核失败结束任务。
+
+凭证只进入后端 Authorization 请求头。日志记录任务、Agent、模型、耗时和错误类别。模型调用会向配置的供应商发送用户需求和必要的结构化上下文。模型原始 token、提示词、请求头及推理内容不进入前端消息流。
+
+## 第六章 多智能体系统设计
+
+### 6.1 各 Agent 的契约
+
+以下节点的 System Prompt 和可调用工具均声明在 `backend/agents.yaml`。表中列出的输出 Schema 均由 `backend/agents/registry.py` 关联到 `backend/schemas.py`。
+
+| Agent | 目的、职责和输入 | 工具与输出 | 失败处理和衔接 |
+| --- | --- | --- | --- |
+| Master | 接收自然语言、历史意图、焦点成员和澄清记录。识别操作、抽取目标、构建计划 | 一次 JSON 模型请求，输出 `DesignRequest`。代码编译 `ExecutionPlan` | 解析失败走 YAML 规则。缺少必要上下文生成澄清。模型只建议已知 Agent |
+| Literature | 根据已验证场景选择公共生态主题词，读取资料并排序 | `search_literature` 返回 `LiteratureResult`。模型以 `LiteratureAnnotation` 建议书目下标 | 请求失败选默认关键词，远端检索失败用本地书目和降级原因。向 Review 提供出处 |
+| Strain | 根据场景和排除项载入 SIM 档案。输出角色、接口、通路和筛选依据 | `query_strain` 与 `extract_strain_features`。模型输出 `StrainAnnotation`，代码返回 `Candidate` 列表 | 模型注释失败使用档案分类，Python 工具失败结束任务。与 Literature 并行 |
+| Interaction | 解释已算出的模拟喂养、互补、竞争和显式拮抗 | `analyze_metabolic_interaction` 返回 `Interaction` 列表，`InteractionAnnotation` 只决定已有关系关注顺序 | 模型注释失败仍使用已有边，计算失败结束。边流向评分、优化和审核 |
+| Prediction | 计算等权基准，或对已指定成员做局部移除对照 | `predict_community_function` 产生 `BaselineResult`。移除分支调用 `compare_removal` 产生 `RemovalComparison` | 确定性 Python。候选不足时基准为空，失效的历史方案会在校验中拦截 |
+| Optimization | 使用成员数、排除项、偏好与已有组合进行网格搜索 | `optimize_community` 返回 `OptimizationResult` | 确定性 Python。无可行组时返回空方案列表，设计报告保留限制 |
+| Review | 对照 SIM 档案、工具边、成员权重、评分输入与文献来源，生成答复 | `review` 返回 `ReviewResult`，完整设计可让模型做一次 `ReviewAnnotation`。设计类使用 `generate_design_report` | 校验失败拦截报告。附加注释失败仍保留确定性审核。知识问答只返回答复 |
+
+### 6.2 注册、权限与运行
+
+Agent Registry 读取 YAML 并校验 Agent 名称、重复项、工具存在性与输出 Schema。Tool Registry 的 `ToolSpec` 绑定描述、Python callable、参数模型、可见性与可选合并策略。Runner 先检查当前 Agent 声明，再检查模型可见性，并用 Pydantic 拒绝非法参数。模型无法提供工作区路径、任意 Python 函数名、菌株档案或评分边作为工具输入。
+
+同轮多次检索建议合并为一组主题词。每个节点执行已验证参数的一次工具结果。模型结果只可提出注释及顺序，实际计算对象来自图状态。Review 的内部工具由后端固定调用。YAML 的 `max_iterations` 限定模型调用预算，代码还限制单次响应接受的工具调用数。
+
+```mermaid
+flowchart TD
+  M["Master 与计划校验"] --> L["Literature"]
+  M --> S["Strain"]
+  L --> R["Review"]
+  S --> I["Interaction"]
+  I --> P["Prediction"]
+  I --> O["Optimization"]
+  P --> R
+  O --> R
+  R --> D["经过审核的答复或报告"]
+```
+
+图展示职责关系。完整运行顺序与可选分支见第七章。架构参考和使用边界见第三方声明。 [第三方声明](../THIRD_PARTY_NOTICES.md)
+
+## 第七章 LangGraph 工作流
+
+`build_graph` 用 `StateGraph(DesignState)` 注册节点。START 进入 Master，END 结束。自定义事件由 `get_stream_writer` 发出，`astream` 以 `custom` 和 `values` 两种模式分别接收状态事件和状态快照。条件分支只接受经过 Pydantic 校验的 `ExecutionPlan`。同一任务以 `task_id` 作为 Checkpointer 的 `thread_id`。 [LangGraph Graph API](https://docs.langchain.com/oss/python/langgraph/graph-api) · [LangGraph 持久化](https://docs.langchain.com/oss/python/langgraph/persistence)
+
+```mermaid
+flowchart TD
+  Start["START"] --> Master["Master 与执行计划校验"]
+  Master -->|"待澄清"| Ask["发出澄清问题"]
+  Master -->|"新建或替代需新资料"| Lit["Literature"]
+  Master -->|"新建或替代需新资料"| Strain["Strain"]
+  Lit --> Join["等待两个并行节点"]
+  Strain --> Join
+  Join --> Inter["Interaction"]
+  Master -->|"替代并复用文献"| Cached["Strain 读取候选"]
+  Cached --> Inter
+  Inter --> Score["Prediction 等权基线"]
+  Score --> Opt["Optimization"]
+  Opt --> Review["Review"]
+  Master -->|"解释"| Explain["读取原方案、成员和已保存互作"]
+  Explain --> Review
+  Master -->|"明确移除"| Remove["Prediction 移除并重算"]
+  Remove --> Review
+  Master -->|"知识与参考资料"| QLit["Literature 检索"]
+  QLit --> Review
+  Master -->|"知识概念"| Review
+  Review -->|"设计类成功"| Report["生成 Markdown"]
+  Review -->|"知识答复"| Answer["输出概念与可选引用"]
+  Review -->|"审核失败"| Failure["记录失败终态"]
+  Ask --> End["END"]
+  Report --> End
+  Answer --> End
+  Failure --> End
+```
+
+| 路径 | 例子与状态行为 |
+| --- | --- |
+| 新建 | 必须有受支持的场景。Literature 和 Strain 同时启动，AND 边等待两者再分析互作、评分、优化和审核 |
+| 解释 | 读取所选历史方案及原权重、分数和已有边。只有旧任务缺少存档互作时，针对所选成员补算用于审核的边。组合枚举次数为零 |
+| 移除 | 用户在当轮明确指定一个实际存在于所选方案的 SIM 编号或名称。原成员与剩余成员在同一评分配置下重算，剩余权重除以其总和。输出一份对照与剩余方案 |
+| 替代 | 保留原成员集合供排除。相同场景且已有文献时，Master 可建议跳过文献检索。其余步骤保持完整 |
+| 知识问答 | 按受控主题返回本地概念说明。可选文献查询，必经来源检查。答复保存到会话，报告中心只索引实际生成的报告 |
+
+澄清任务保存 `DesignRequest`、合并的补充上下文和焦点方案编号，返回 `clarification` 终态。回复澄清生成新任务和新检查点。它会继承正确的来源方案，保持旧记录可审计。用户可显式选择同会话的已完成任务或澄清任务。取消将正在运行的 Task 标记为 `cancelled`，发出 Terminal 并取消后台 asyncio Task。
+
+## 第八章 专业工具模块
+
+这些是服务器内部 Python 工具。Tool Registry 中的 `NoArgs` 定义空对象，表示业务实参来自受控图状态。工具参数中只有 Literature 公开限定主题词，可见性还受当前 Agent 权限限制。
+
+| 工具 | 实现入口与业务参数 | 输出及调用节点 |
+| --- | --- | --- |
+| `search_literature` | `knowledge.search_literature(online, keywords)`。注册适配器以 `SearchArgs` 校验最多 4 个模型主题词，结合场景固定主题构造 Europe PMC 查询 | Literature 的 `LiteratureResult`，带论文、查询、出处和回退状态 |
+| `query_strain` | `knowledge.query_strain(intent)`。用场景和显式排除项筛内置档案 | Strain 的 `list[Strain]` |
+| `extract_strain_features` | `knowledge.extract_strain_features(strains)`。抽取角色和接口，逐候选保留原档案中的功能和通路 | Strain 使用的结构化字典 |
+| `analyze_metabolic_interaction` | `computation.analyze_metabolic_interaction(strains)`。配对比较 SIM 输入、输出与显式拮抗标记 | Interaction 的 `list[Interaction]` |
+| `predict_community_function` | `computation.predict_community_function(strains, weights, network, intent)` 是给定组合评分入口。注册适配器调用 `evaluate_baseline` 对候选前部做等权基准 | Prediction 使用的 `BaselineResult` 和具体组合的 `Scores` |
+| `compare_removal` | `computation.compare_removal(focus, target, pool, network, intent)`。计算原成员基准与指定成员移除后的结果 | Prediction 移除节点的 `RemovalComparison` |
+| `optimize_community` | `computation.optimize_community(strains, network, intent, avoid, scorer)`。枚举成员集和重复比例去重后的权重排列 | Optimization 的 `OptimizationResult`。Tool Registry 用 `SimulationOptimizer` 调用 |
+| `review` | `report.review(pool, plans, literature, network, intent, focus, removal)`。校验来源、边、成员、权重、分数以及原组合排除 | Review 的 `ReviewResult`，失败抛出错误 |
+| `generate_design_report` | `report.generate_design_report` 使用已审核产物、审查记录、配置快照、前序任务及比较结果 | Review 的 Markdown 正文，API 随后保存文件 |
+
+下列接口为将来的扩展点。OpenAlex 和 Crossref 属于 **Planned**，需要为统一的 `LiteratureResult` 保留来源标识和各自的证据边界。现有评分器和搜索器可通过 `SimulationScorer` 与 `SimulationOptimizer` 替换，也可增加只处理 SIM 数据的基准算法。 [Europe PMC REST API](https://dev.europepmc.org/RestfulWebService)
+
+## 第九章 微生物数据与科学计算
+
+### 9.1 数据及证据
+
+| 结构 | 可追溯字段与含义 |
+| --- | --- |
+| Strain | `strain_id` 形如 SIM-001，名称、分类、`source`、场景、角色、`activity`、`functions`、`pathways`、输入输出、文献引用和 `is_simulation`。当前 SIM 档案的文献引用为空 |
+| Interaction | 两端成员 ID、关系类型、旧字段 `metabolite`、说明、可空置信度、`relation_basis=simulation_rule`、`evidence_level=simulation`。前端将旧字段显示为抽象接口 |
+| Community | ID、名称、场景、成员和相对权重、互作子图、分数、理由及 `score_inputs`。新记录保存逐项输入，旧记录可能缺少该字段 |
+| Paper / LiteratureResult | 标题、DOI、年份、摘要、`evidence_source`、`original_url`、`study_type`、`study_type_basis`、`study_object`、`evidence_note`、检索主题和降级原因。兼容原有 `source` 与 `url` 字段 |
+| Task | 保存原始需求、状态、数据快照、来源任务 ID、审核、报告、Agent 与 Tool 事件及模型回退 |
+
+SIM 输出和输入重合时形成有向模拟交叉喂养边，两个成员共享输入时标记模拟竞争。无接口匹配时，同场景不同角色可标记互补，其余为未知。模拟拮抗仅来自显式 `inhibits`，内置样本当前无此标记，使用独立测试样本验证。文献已报道关系、真实代谢模型计算与实验验证属于其它证据层，当前图只使用 SIM 模拟规则。
+
+Europe PMC 的综述或原始研究标识优先来自显式元数据。标题或摘要的词法线索只能生成启发式标记，缺乏信息时为 unverified。原始链接、摘要和数据来源可追溯。审核不逐篇联网核对全文。
+
+### 9.2 确定性公式
+
+设模拟方案有 $n$ 位成员，正权重 $w_i$ 满足 $\sum_i w_i=1$。每位成员有内置模拟活性 $a_i$。令 $A=\sum_i w_i a_i$，$D=\text{不同角色数}/n$，$M=n\min_i w_i$。
+
+对每一无序成员对 $(i,j)$，对出现过的不同关系类型各取一次配置系数，求和后截断到 $[-1,1]$，记为 $r_{ij}$。无边对应 $r_{ij}=0$。如果 $n>1$：
+
+$$
+I=\frac{1}{2}\left(1+
+\frac{\sum_{i<j} w_i w_j r_{ij}}{\sum_{i<j} w_i w_j}\right).
+$$
+
+单成员对照令 $I=0.5$。在 `simulation-v1` 中：
+
+$$
+F=100(0.65A+0.25D+0.10I),\qquad
+S=100(0.50M+0.50I),\qquad
+T=(1-\lambda)F+\lambda S.
+$$
+
+$\lambda$ 由 `balanced=0.45`、`stability_first=0.70`、`function_first=0.25` 选择。计算后分别将三个显示值舍入到两位小数。分数维度为 0–100 的演示指标，不能解释为通量、真实稳定概率或生物学效应量。
+
+`simulation.yaml` 保存系数、边亲和、成员数 2–4 的权重整数分区、分母 10、返回方案上限和版本。每个候选成员组合中比较所有配置分区的不同排列，以综合分取优，平局按稳定性处理，再对组合全局排序。等权基线允许连续的相对比例。因此三成员等权基线可能超出整数权重网格，数值可高于枚举结果。偏好敏感性只改变同一候选方案的综合评分权重，不重新进行组合搜索。
+
+## 第十章 数据流与核心业务流程
+
+1. 页面将自然语言、可选来源任务和可选焦点方案发送到提交 API。后端检查会话、来源状态及焦点归属，写入 `running`。
+2. Master 读取上一轮已验证材料，产出 `DesignRequest`。服务端用 `ExecutionPlan` 固定允许的路径和必经审核。
+3. 完整设计并行写入 `literature`、`strains`、`features`、`candidates`。Interaction 向后传递 `interactions`。Prediction 写入 `baseline`、`comparison`，Optimization 写入 `plans` 和 `evaluations`。
+4. 解释和移除分支只加载焦点数据。移除额外写入 `removal_comparison`。知识分支不建立群落结果。
+5. Review 核对产物和证据，评分型任务保留 `scoring_config` 快照及 `sensitivity`。API 将最终状态写入 Task JSON 并用原子替换发布 Markdown 文件。
+6. 前端先收到过程 SSE，再从任务 API 读取最终结构，切换图、任务检查器和报告。
+
+## 第十一章 API 接口
+
+以下业务路由定义在 `backend/main.py`。本节的 Task 包含状态、回复、工具/Agent 事件和 `intermediate_results`。轻量任务摘要通过 `preview()` 省略事件和完整产物。
+
+| 方法和路径 | 参数或请求体 | 成功响应 | 已知业务错误 |
+| --- | --- | --- | --- |
+| GET `/api/health` | 无 | 200。服务状态、模式、Simulation、模型提供方和模型名。Demo 模式模型字段为 null | 健康响应只反映本机服务及配置 |
+| GET `/api/overview` | 无 | 200。模式、Agent、档案与书目计数、任务摘要、最近方案 | — |
+| GET `/api/strains` | 无 | 200。当前 SIM 档案记录数组 | — |
+| GET `/api/literature` | 无 | 200。随项目分发的书目数组。任务检索结果在对应 Task 中 | — |
+| GET `/api/sessions` | 无 | 200。按最近活动排序的会话索引 | — |
+| POST `/api/sessions` | 无 | 201。会话 ID、标题和创建时间 | — |
+| GET `/api/sessions/{session_id}` | 会话 ID | 200。会话与按时间正序排列的完整任务 | 404 会话不存在 |
+| POST `/api/sessions/{session_id}/tasks` | `TaskInput`，需求和可选来源及焦点 | 202。已创建任务，初始状态 running | 404 会话或来源不存在，409 来源会话或状态不符或已有运行中任务，422 参数或焦点无效 |
+| GET `/api/tasks/{task_id}` | 任务 ID | 200。完整 Task | 404 任务不存在 |
+| POST `/api/tasks/{task_id}/cancel` | 任务 ID | 200。取消后的 Task，任务已结束时返回其当前状态 | 404 任务不存在 |
+| GET `/api/tasks/{task_id}/events` | 非负整数查询参数 `after`，整数头部 `Last-Event-ID` | 200。UTF-8 `text/event-stream`，终态结束 | 404 任务不存在，422 游标格式错误 |
+| GET `/api/tasks/{task_id}/report` | 任务 ID | 200。Markdown 附件，文件名含任务 ID | 404 任务不存在或该任务无报告 |
+| GET `/api/reports` | 无 | 200。含实际报告的已完成任务摘要 | — |
+
+FastAPI 默认同时提供 `/docs`、`/redoc`、`/openapi.json` 和 Swagger UI 的 `/docs/oauth2-redirect` 页面。它们属于框架文档端点。 `TaskInput.user_requirement` 去除首尾空格后须非空，入参上限为 2400 字符。 `source_task_id` 需为 32 位小写十六进制。焦点 ID 需精确属于来源任务。
+
+```json
+{
+  "user_requirement": "请解释这个历史模拟方案",
+  "source_task_id": "0123456789abcdef0123456789abcdef",
+  "focus_community_id": "SIM-001-SIM-002-SIM-003"
+}
+```
+
+示例 ID 须替换为已有会话的实际值。
+
+## 第十二章 前端功能实现
+
+| 工作区功能 | 代码与数据来源 |
+| --- | --- |
+| 科研总览 | `components/dashboard.tsx` 展示 Overview 计数、最近任务和结果入口 |
+| AI 对话工作台 | `components/design.tsx` 展示用户输入、SSE 消息段、历史记录、追问和取消 |
+| 任务检查器 | 将 Agent 与最近一次状态关联。后端提供执行计划后可标记本次未调度的节点 |
+| Tool 记录 | 以 Agent 和工具聚合开始、完成及失败事件。模型回退在消息中单独呈现 |
+| 菌群可视化 | `components/visuals.tsx` 提供组分图、互作网络、接口筛选和元素证据 |
+| 菌株知识库 | `app/page.tsx` 载入 SIM 档案、角色、来源和方法书目 |
+| 报告中心 | 读取报告列表，再载入完整任务。Markdown 使用 React Markdown 渲染，可单独下载 |
+
+URL hash 切换既有页面。当前会话 ID 保存在浏览器 localStorage，列表请求返回 404 时清理无效选择。历史任务可选择焦点方案。普通概念答复没有群落结果，历史设计仍可继续选用。
+
+Cytoscape.js 以每个 `Community.members[].strain_id` 为节点 ID。互作的 `source_strain`、`target_strain` 决定边的端点，`interaction_type` 决定样式。接口视图只展示 exchange，边上的标签为抽象接口。点击节点查看档案，点击边查看计算依据。组件在方案或筛选变化时重建图，卸载时销毁实例和 ResizeObserver。
+
+## 第十三章 数据库与持久化
+
+| 存储 | 内容与恢复逻辑 |
+| --- | --- |
+| `microsyn.sqlite3.sessions` | `session_id`、标题和创建时间。列表将最后任务时间作为更新排序依据 |
+| `microsyn.sqlite3.tasks` | 任务 ID、会话外键、状态、时间和 Task JSON。唯一部分索引限制单会话同时只运行一项任务 |
+| `microsyn.sqlite3.events` | 自增式整数行 ID、任务外键、类型和事件 JSON，按任务与 ID 建索引 |
+| `checkpoints.sqlite3` | LangGraph `AsyncSqliteSaver` 管理每项任务的图状态，按任务 ID 作为 thread ID |
+| `reports/{task_id}.md` | Task 上的 Markdown 经过临时文件替换写入。下载接口读取事务已保存的 Task 正文 |
+
+业务库使用 WAL 与外键。事件及对应的 Task 过程摘要在同一 SQLite 事务写入。服务器读取历史依赖已持久化的 Task。启动时将上次仍处于 running 的记录标为 failed，旧任务不会因磁盘上存在检查点而静默继续运行。部署约束是单后端进程使用一个工作区。
+
+## 第十四章 事件与流式通信
+
+一个事件由 `id:`、`event:`、`data:` 和空行组成。ID 来自 SQLite events 行号。SSE 连接和心跳使用冒号注释。服务端用查询参数 `after` 与请求头 `Last-Event-ID` 的较大值作为游标，回放同任务中更大的 ID。接收 Terminal 后前端主动关闭订阅，并回读 Task 终态。
+
+| 类别 | 实际事件 |
+| --- | --- |
+| Agent 状态 | `agent_started`、`agent_progress`、`agent_completed`、`agent_failed` |
+| Tool 状态 | `tool_started`、`tool_completed`、`tool_failed` |
+| 回退与澄清 | `model_fallback`、`clarification_required` |
+| 用户消息与终态 | `message_delta`、`terminal` |
+| 兼容别名 | `step` 对应 Agent 开始、完成、失败。 `delta` 对应 `message_delta` |
+
+`WorkflowEvent` 包含 `event`、`task_id`、`agent_name`、`status`、UTC `timestamp`、`detail`，工具或消息事件另有对应字段。Terminal 还传递错误详情。前端通过 EventSource 自动续连并以单飞 HTTP 请求核对终态。专业 Agent 的模型回退一并持久化。消息增量为后端已组装的段落，模型的内部 SSE 与浏览器消息流各自处理。
+
+## 第十五章 部署与开发环境
+
+本机测试使用 Windows、Python 3.12.13、uv 0.11.28、Node.js 24.14.0 和 npm 11.18.0。获取代码后，在根目录运行：
+
+```powershell
+uv sync --locked
+npm --prefix frontend ci --no-audit --no-fund
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\start.ps1 -SkipInstall
+```
+
+省略 `-SkipInstall` 时，启动脚本先安装依赖，再绑定 `127.0.0.1:8020` 与 `127.0.0.1:3020`。等两个服务就绪，访问工作台与 API 文档。Ctrl+C 停止脚本启动的进程。 `.env` 从 `.env.example` 复制并只存本地。配置方式见第五章。无需凭证的验证可设置 `$env:LLM_PROVIDER = 'demo'`。
+
+分开启动时，以下命令分别放到两个终端。使用其它端口时，Next.js 的代理地址与后端端口必须一致。一个前端目录通常运行一个 Next.js dev 实例。
+
+```powershell
+uv run --locked uvicorn backend.main:app --host 127.0.0.1 --port 8020
+```
+
+```powershell
+$env:MICRO_API_ORIGIN = 'http://127.0.0.1:8020'
+npm --prefix frontend run dev -- --hostname 127.0.0.1 --port 3020
+```
+
+启动脚本将 stdout 和 stderr 写到 `workspace/logs/`。手动启动输出在相应终端。
+
+| 现象 | 检查 |
+| --- | --- |
+| 检测到端口被占用 | 使用独立端口或已有服务。前端地址改变时给演示脚本传 `--base-url` |
+| 页面无法加载任务 | 查 `/api/health`、Next.js rewrite 地址和后端终端。确认服务使用预期的 `MICRO_WORKSPACE` |
+| Health 显示 Demo | 查 `LLM_PROVIDER`、模型名和服务器凭证变量是否可用 |
+| 模型 HTTP 错误或超时 | 从安全日志读状态类别。校验账户、Endpoint 和连接情况，查看 Task 的回退事件 |
+| 书目显示回退 | 读 `retrieval_issue`，区分超时、网络、HTTP、格式和零结果。核对在线开关 |
+| 无法下载某条知识答复或澄清 | 报告中心只索引有 Markdown 的任务 |
+
+## 第十六章 测试与质量保证
+
+```powershell
+uv run --locked pytest -q
+npm --prefix frontend run typecheck
+npm --prefix frontend run build
+uv run --locked python scripts/demo.py
+```
+
+HTTP Demo 要求按第十五章启动 Demo 模式，默认地址为 `http://127.0.0.1:3020`。实际模型联调在确认 `GET /api/health` 的配置后运行：
+
+```powershell
+uv run --locked python scripts/demo.py --live
+```
+
+| 文件 | 覆盖 |
+| --- | --- |
+| `tests/conftest.py` | 隔离项目配置，Mock 测试无需真实凭证 |
+| `tests/test_workflow.py` | 模拟边、规则分、组合约束、正式任务与报告、解释和移除短路径、澄清恢复、知识分流、取消、SSE 游标与故障审核 |
+| `tests/test_integrations.py` | 深度检验 DeepSeek 请求和 Function Calling、重复检索合并、并发屏障、Europe PMC Mock、HTTP/协议/Schema 降级、模型超时 |
+| `scripts/demo.py` | 通过同源代理验证健康、任务、SSE、历史及下载。 `--live` 减少真实调用次数 |
+
+2026 年 12 月 1 日本机通过 23 项 pytest 测试、TypeScript 检查与 Next.js 生产构建。Demo 同源链路完成六轮。真实链路通过独立端口执行设计、历史解释、澄清和补充成员共四轮，产生三份 Markdown。完整设计使用 8 次 DeepSeek 请求，三轮续问各用 1 次。Europe PMC 实际在线返回 6 条资料。技术文档用 OpenAPI 核对了 13 项业务操作，三张图通过 Mermaid 语法解析。运行摘要见 [开发路线图](DEVELOPMENT_ROADMAP.md)。
+
+## 第十七章 当前已知限制
+
+- **Implemented** 运行数据限于虚构 SIM 样本。代谢相关字段表示抽象接口。规则分用于演示比较。
+- **Partial** Europe PMC 返回依赖网络与查询结果。摘要分类有启发式限制，审核追溯记录和链接，全文和实验条件需要科研人员复核。
+- **Partial** 模型输出经规则约束，本地知识问答限于支持的概念。浏览器展示已组装的段落与 Agent 事件。
+- **Partial** 模型与 SQLite 部署为本地单进程。缺失的旧评分输入如实展示。不同历史版本应保存明确输入和配置。
+- **Planned** 真实 GSMM、FBA、真实实验数据、机器学习训练及真实实验验证。当前软件结果没有实验校准或外部生物验证。
+
+## 第十八章 未来技术路线
+
+下列各项均为 **Planned**，分阶段以来源可追溯、基准可复现和数据适用范围明确为验收前提。
+
+| 阶段 | 目标 | 首个验收件 |
+| --- | --- | --- |
+| 1 真实档案治理 | 建立版本、出处、许可与证据等级 | 经过来源和用途审查的参考数据规范 |
+| 2 GSMM 接口 | 表达模型元数据和版本 | 用非生物合成样例校验输入、错误和追溯 |
+| 3 FBA 群落建模 | 评估读入、约束声明、结果呈现的工程契约 | 公开教学模型上的验证记录 |
+| 4 实验数据管理 | 整理测量元数据与缺失标签 | 经审阅的数据词典和质量报告 |
+| 5 传统机器学习 | 建立可复算基准 | 明确训练与验证分离、误差和不确定性 |
+| 6 深度学习与 GNN | 探索经核准的图表示 | 与基准模型的对照与可解释性验证 |
+| 7 贝叶斯优化和主动学习 | 研究替代算法与不确定性 | 在合成基准上的成本与稳定性对照 |
+| 8 DBTL | 连接 Design、Build、Test、Learn 的记录 | 只读结果登记、人工审阅和版本回放 |
+| 9 科研 Agent | 丰富证据评价、工具权限与人审流程 | 针对受控任务的审核与故障回归 |
+
+## 第十九章 开发者维护指南
+
+| 修改 | 实际入口与回归要求 |
+| --- | --- |
+| 加 Agent | 扩展 `AgentKey` 与输出模型，登记 `OUTPUTS` 及 `agents.yaml`，在 workflow 绑定节点并更新允许路由。写 Mock 测试证明角色限制 |
+| 加 Tool | 在 `backend/tools/registry.py` 创建 `ToolSpec`，默认内部工具按需设置 `model_visible=False`，为参数和失败断言写测试 |
+| 加数据结构 | 在 `backend/schemas.py` 添加 Pydantic 模型。读已有记录时为新增字段提供兼容默认值。必要时同步 `frontend/lib/api.ts` |
+| 加工作流节点 | 在 `backend/workflow.py` 增加节点与 State 字段，检查写入冲突及所有合法路线。对正式产物保持 Review 门槛 |
+| 改评分配置 | 编辑 `backend/simulation.yaml`，版本随规则变动更新。保持权重分区和系数约束，核对前后并验证报告快照 |
+| 加 API | 在 `backend/main.py` 注册并校验入口，补 404、409 或 422 及成功测试，核对 OpenAPI |
+| 加页面 | 扩展 `frontend/app/page.tsx` 的导航和视图分支，复用组件和同源 API，执行类型检查和构建 |
+| 加测试 | 复用 `test_workflow.send`、临时工作区和 `HTTPX MockTransport`。模型联调单独执行 |
+
+现有代码中的并行汇合和只读输出例子：
+
+```python
+graph.add_edge(["literature", "strain"], "interaction")
+```
+
+```python
+def predict_community_function(
+    strains: list[Strain], weights: tuple[float, ...], network: list[Interaction], intent: Intent,
+) -> Scores:
+    return score_from_inputs(scoring_inputs(strains, weights, network, intent))
+```
+
+验证持久化时应检查任务 JSON 与报告中的来源任务、评分输入、计划和审核状态。以测试工作区验证迁移，保留原始生产记录。
+
+## 第二十章 版本记录与技术决策
+
+| 版本或提交 | 变更 |
+| --- | --- |
+| `945be6f` | 首版本地原型。固定 LangGraph、Demo SIM 数据、SQLite、SSE、网络和报告 |
+| `a87ea54c304a3603ee2cf93e06eb5e8ccf9b5560` | 第二阶段。DeepSeek Chat Completions、Agent/Tool Registry、并行节点、模型回退与澄清 |
+| 第三阶段工作区，FastAPI 0.3.0 | 执行计划控制五种业务路线，复用历史产物，确立证据与计算审核，新增长期技术文档 |
+
+重要选择为保持现有 HTTPX 和 LangGraph 技术栈，使用 Pydantic 限定模型建议，由 Python 持有真正的调度、科学计算和文献边界。历史跟踪使用 SQLite Task JSON 和 Checkpointer。报告保存配置快照。尚待完善的工作和验收依据记录在路线图。 [开发路线图](DEVELOPMENT_ROADMAP.md) · [修改前架构审查](PHASE_3_ARCHITECTURE_REVIEW.md)
+
+## 第二十一章 给下一个智能体的启动提示词
+
+> 你正在维护 MicroSynDesign 本地 AI4S 工作台。先查看 Git 状态与实际远端分支，保留用户未提交的修改。阅读 README、技术文档、路线图及第三方声明。所有接口和技术判断以当前代码和运行结果为准。
+>
+> 从 `backend/workflow.py`、`backend/schemas.py`、`backend/tools/registry.py` 理解执行计划、工具权限和审核门槛。新建、解释、移除、替代和知识问答各有路径。移除对象须由用户明确指定，知识答复不生成设计报告。计算只使用 SIM 档案。发布材料区分公开文献证据、算法结果和实验验证。
+>
+> 在独立工作区运行测试并检查 SSE、报告和历史恢复。真实模型使用服务器环境变量及最小联调路径，只记录实际观察到的结果。保留本地开发资料和凭证的忽略规则。

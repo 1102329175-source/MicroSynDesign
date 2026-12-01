@@ -21,6 +21,7 @@ class AgentRun:
         self.writer = writer
         self.client = client
         self.tool_results = {}
+        self.tool_arguments = {}
 
     def emit(self, event: EventName, status: str, detail: str, **fields):
         record = WorkflowEvent.create(event, self.state["task_id"], self.config.name, status, detail, **fields)
@@ -39,6 +40,8 @@ class AgentRun:
         parameters = self.parameters(name, args)
         spec = TOOLS[name]
         if name in self.tool_results:
+            if args is not None and self.tool_arguments[name] != parameters:
+                raise ModelError("同一节点已用其他参数执行该工具")
             return self.tool_results[name]
         self.emit("tool_started", "running", spec.description, tool=name)
         try:
@@ -49,6 +52,7 @@ class AgentRun:
             self.emit("tool_failed", "failed", "工具执行失败", tool=name)
             raise
         self.tool_results[name] = output
+        self.tool_arguments[name] = parameters
         self.emit("tool_completed", "completed", spec.description, tool=name)
         return output
 
@@ -68,7 +72,7 @@ class AgentRun:
             force = required_tool if turn == 0 else None
             response = await self.client.complete(
                 messages, tools=[tool.schema(name) for name, tool in visible.items()],
-                choice={"type": "function", "function": {"name": force}} if force else None,
+                choice={"type": "function", "function": {"name": force}} if force else "none",
                 json_output=not force, agent=self.config.name, task_id=self.state["task_id"],
                 on_response=lambda: self.emit("agent_progress", "running", "已接收到模型响应"),
             )
@@ -89,6 +93,8 @@ class AgentRun:
                 raise ModelError("模型返回了未授权的工具调用")
             if force and force not in names:
                 raise ModelError("模型未调用必需工具")
+            if not force:
+                raise ModelError("模型在输出校验阶段请求了工具")
             messages.append({
                 "role": "assistant", "content": response.content or None,
                 "tool_calls": [call.message() for call in response.calls],
@@ -120,5 +126,5 @@ class AgentRun:
             return await self.decide(payload, required_tool=required_tool)
         except ModelError as error:
             logger.warning("agent.fallback task=%s agent=%s reason=%s", self.state["task_id"], self.config.name, error)
-            self.emit("agent_progress", "running", f"{error}，使用本地结果")
+            self.emit("model_fallback", "running", f"{error}，使用本地结果")
             return None
