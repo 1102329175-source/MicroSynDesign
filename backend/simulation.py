@@ -19,6 +19,7 @@ class SimulationConfig(BaseModel):
     preferences: dict[Preference, Unit]
     grid_units: int = Field(gt=0)
     grid_partitions: dict[int, list[list[Annotated[int, Field(gt=0)]]]]
+    extended_grid: Literal["equal-transfer-v1"] | None = None
     result_limit: int = Field(ge=1, le=10)
 
     @model_validator(mode="after")

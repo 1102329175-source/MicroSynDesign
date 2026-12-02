@@ -18,6 +18,8 @@ def seed_catalog(conn):
 
 def index_results(conn, task):
     result = task.intermediate_results
+    if result.get("execution_plan", {}).get("route") == "chat":
+        return
     for raw in result.get("strains", []):
         strain = Strain.model_validate(raw)
         conn.execute("INSERT OR IGNORE INTO strains VALUES (?,1,?)", (strain.strain_id, strain.model_dump_json()))

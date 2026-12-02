@@ -18,6 +18,23 @@ async function send(page: Page, text: string) {
   return (await (await saved).json()).task_id as string;
 }
 
+test("五成员设计、库存解释和简短回复可以在同一会话完成", async ({ page }) => {
+  await page.goto("/");
+  await newSession(page);
+  await send(page, requirement.replace("三个", "五个"));
+  const results = page.getByRole("region", { name: "研究结果" });
+  await expect(results.locator(".composition li")).toHaveCount(5);
+  await results.getByRole("button", { name: "互作网络", exact: true }).click();
+  await expect(results.getByText(/5 个节点/)).toBeVisible();
+  await send(page, "改成七个");
+  const lastAnswer = page.locator("[data-role=assistant]").last();
+  await expect(lastAnswer.getByText(/6 个可用 SIM 成员/)).toBeVisible();
+  await expect(lastAnswer.getByRole("region", { name: "研究结果" })).toHaveCount(0);
+  await page.reload();
+  await send(page, "那就六个");
+  await expect(results.locator(".composition li")).toHaveCount(6);
+});
+
 test("项目、会话、并行状态、增量回复、科研产物、历史追问与刷新", async ({ page }, info) => {
   await page.goto("/");
   await page.getByRole("button", { name: "新建研究项目" }).click();

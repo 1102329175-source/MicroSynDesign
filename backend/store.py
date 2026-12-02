@@ -94,6 +94,18 @@ class Store:
             return [dict(row) for row in conn.execute("SELECT * FROM messages WHERE session_id=? ORDER BY created_at,rowid",
                                                       (session_id,))]
 
+    def conversation(self, session_id, through_task_id):
+        if not through_task_id:
+            return []
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT role,substr(content,1,1200) AS content FROM messages WHERE session_id=? "
+                "AND message_type IN ('request','answer','clarification') AND content<>'' "
+                "AND rowid<=(SELECT MAX(rowid) FROM messages WHERE session_id=? AND task_id=?) "
+                "ORDER BY rowid DESC LIMIT 8", (session_id, session_id, through_task_id),
+            ).fetchall()
+        return [dict(row) for row in reversed(rows)]
+
     def session_detail(self, session_id):
         with self.connect() as conn:
             row = conn.execute("SELECT * FROM sessions WHERE session_id=?", (session_id,)).fetchone()

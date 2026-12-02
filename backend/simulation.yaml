@@ -17,6 +17,7 @@ preferences:
   stability_first: 0.70
   function_first: 0.25
 grid_units: 10
+extended_grid: equal-transfer-v1
 grid_partitions:
   2: [[5, 5], [6, 4], [7, 3]]
   3: [[4, 3, 3], [4, 4, 2], [5, 3, 2]]

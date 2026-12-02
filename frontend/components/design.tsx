@@ -43,7 +43,7 @@ export function Design(props: Props) {
         if (box) follow.current = box.scrollHeight - box.scrollTop - box.clientHeight < 80; }}>
         {!messages.length ? <div className="chat-welcome"><div className="welcome-icon"><FlaskConical size={28}/></div>
           <h2>{props.loading ? "正在读取会话…" : "今天想研究什么群落？"}</h2>
-          {!props.loading && <><p>描述应用场景、模拟成员数量和设计目标。</p>
+          {!props.loading && <><p>可以描述模拟设计、修改已有方案，也可以直接提问。</p>
             <div className="examples">{examples.map(example => <button key={example} onClick={() => { setNote(false); props.changeDraft(example); }}>{example}</button>)}</div></>}
         </div> : messages.map(message => {
           const task = tasks.find(t => t.task_id === message.task_id);
@@ -61,7 +61,7 @@ export function Design(props: Props) {
               <p>{["master", ...task.intermediate_results.execution_plan.agents].map(name => props.agents.find(a => a.agent === name)?.label ?? name).join(" · ")}</p></details>}
             {task && <button className="text-button" onClick={() => { props.onSelect(task); setShowInspector(true); setTab("plans"); }}>
               {task.task_id === selectedId ? "查看执行记录" : "从此消息继续研究"}<ChevronDown size={13}/></button>}
-            {task && task.task_id === selectedId && <div ref={results}><ResearchResults task={task} plan={props.plan}
+            {task && task.task_id === selectedId && task.task_status !== "clarification" && task.intermediate_results.execution_plan?.route !== "chat" && <div ref={results}><ResearchResults task={task} plan={props.plan}
               setPlan={props.setPlan} tab={tab} changeTab={setTab} onMember={props.onMember}/></div>}
           </div></article>;
         })}
@@ -76,7 +76,7 @@ export function Design(props: Props) {
         <form onSubmit={e => { e.preventDefault(); props.onSubmit(note); }}>
           <label className="sr-only" htmlFor="requirement">{note ? "研究笔记" : "设计需求"}</label>
           <textarea id="requirement" value={props.draft} maxLength={2400} onChange={e => props.changeDraft(e.target.value)}
-            placeholder={note ? "记录研究笔记…" : props.active?.task_status === "clarification" ? "补充澄清问题…" : "输入研究需求，或追问已有方案…"}
+            placeholder={note ? "记录研究笔记…" : props.active?.task_status === "clarification" ? "补充条件、调整人数或继续提问…" : "输入问题、设计需求，或追问已有方案…"}
             onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); props.onSubmit(note); } }}/>
           <div className="composer-footer"><button type="button" className="text-button" aria-pressed={note} onClick={() => setNote(!note)}>
             <FilePenLine size={15}/>{note ? "笔记模式" : "记笔记"}</button>

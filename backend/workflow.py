@@ -18,7 +18,7 @@ from backend.schemas import (
 from backend.simulation import SimulationConfig, get_simulation_profile, historical_profile
 from backend.tools.computation import RELATIONS, SCENARIOS, analyze_metabolic_interaction, preference_sensitivity, weight_grid
 from backend.tools.intent import fallback_request, prepare_request
-from backend.tools.knowledge import answer_knowledge, catalog
+from backend.tools.knowledge import answer_knowledge, catalog, eligible_strains
 from backend.trace import input_summary, output_summary
 
 
@@ -31,7 +31,9 @@ class DesignState(TypedDict, total=False):
     previous_strains: list[Strain]
     previous_interactions: list[Interaction]
     previous_scoring_config: dict
+    conversation: list[dict[str, str]]
     pending_request: DesignRequest
+    pending_task_id: str
     pending_requirement: str
     focus: Community | None
     design_request: DesignRequest
@@ -78,6 +80,8 @@ async def master(run: AgentRun):
         "pending_request": pending,
         "pending_requirement": state.get("pending_requirement"),
         "can_reuse_papers": bool(state.get("previous_literature")),
+        "conversation": state.get("conversation", []),
+        "catalog_capacity": {scene: len(eligible_strains(scene)) for scene in SCENARIOS},
     })
     selected_by = "model" if proposed else "fallback" if run.client else "rules"
     proposed = proposed or fallback_request(text, previous, pending, config)
@@ -88,6 +92,10 @@ async def master(run: AgentRun):
         config,
     )
     result = {"design_request": request, "agent_plan": plan.agents, "execution_plan": plan, "decision_source": selected_by}
+    if plan.route == "chat":
+        reply = request.chat_reply.strip()
+        await emit_answer(run, reply.split("\n\n"))
+        return {**result, "reply": reply}, "已回复对话"
     if not intent:
         question = request.clarification_question or "请补充模拟设计需求。"
         run.emit("clarification_required", "clarification", question)
@@ -314,7 +322,7 @@ def build_graph(settings: Settings, checkpointer, client: LLMClient | None = Non
 
     def route(state: DesignState):
         plan = state["execution_plan"]
-        if plan.route == "clarification":
+        if plan.route in {"clarification", "chat"}:
             return ["stop"]
         if plan.route == "explain":
             return ["explain_focus"]

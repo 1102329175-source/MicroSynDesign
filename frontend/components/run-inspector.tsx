@@ -35,6 +35,7 @@ export function RunInspector({ task, runtime, agents, close, openArtifact }: {
   const labels = new Map(agents.map((a) => [a.agent, a]));
   const active = runs.filter((run) => run.status === "running");
   const papers = task?.intermediate_results.literature?.papers ?? [];
+  const artifacts = (runtime?.artifacts ?? []).filter(a => !(task?.task_status === "clarification" && a.kind === "execution_plan"));
   const duration = task?.finished_at ? Date.parse(task.finished_at) - Date.parse(task.created_at)
     : task?.task_status === "running" ? time - Date.parse(task.created_at) : null;
   return <aside className="panel inspector" aria-label="任务检查器">
@@ -58,7 +59,7 @@ export function RunInspector({ task, runtime, agents, close, openArtifact }: {
               <small>{call.started_at && stamp(call.started_at)} {call.duration_ms !== null && " · " + elapsed(call.duration_ms)}</small>
               <Summary data={call.arguments}/><Summary data={call.result_summary}/>{call.error && <p>{call.error}</p>}</details>)}
           </div></details>)}</div>
-        {!!runtime?.artifacts.length && <section className="inspector-section"><h3>科研产物</h3>{runtime.artifacts.map(a =>
+        {!!artifacts.length && <section className="inspector-section"><h3>科研产物</h3>{artifacts.map(a =>
           <button key={a.artifact_id} onClick={() => openArtifact(a.kind)}><FileText size={15}/>{a.name}</button>)}</section>}
         {!!papers.length && <section className="inspector-section"><h3>文献证据</h3>{papers.map(p =>
           <a key={p.url} href={p.url} target="_blank" rel="noreferrer"><BookOpen size={14}/>{p.title}</a>)}</section>}

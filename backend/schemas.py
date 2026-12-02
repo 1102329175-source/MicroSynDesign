@@ -4,7 +4,7 @@ from urllib.parse import urlparse
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
 Scenario = Literal["soil", "water", "general"]
-Action = Literal["design", "explain", "remove", "alternative", "knowledge"]
+Action = Literal["design", "explain", "remove", "alternative", "knowledge", "chat"]
 Relation = Literal["exchange", "complement", "competition", "antagonism", "unknown"]
 TaskStatus = Literal["running", "completed", "cancelled", "failed", "clarification"]
 AgentKey = Literal["master", "literature", "strain", "interaction", "prediction", "optimization", "review"]
@@ -27,7 +27,8 @@ class DesignRequest(StructuredOutput):
     scenario: Scenario | None = None
     target_function: str | None = Field(default=None, max_length=180)
     application_context: str | None = Field(default=None, max_length=180)
-    member_count: int | None = Field(default=None, ge=2, le=4)
+    # Capture the requested number even when the catalog cannot fulfill it.
+    member_count: int | None = None
     stability_preference: Preference | None = None
     constraints: list[Annotated[str, Field(max_length=180)]] = Field(default_factory=list, max_length=8)
     excluded_strains: list[ModelStrainID] = Field(default_factory=list, max_length=10)
@@ -35,6 +36,13 @@ class DesignRequest(StructuredOutput):
     clarification_question: str | None = Field(default=None, max_length=240)
     agents: list[AgentKey] = Field(default_factory=list, max_length=7)
     knowledge_topic: KnowledgeTopic | None = None
+    chat_reply: str | None = Field(default=None, max_length=6000)
+
+    @model_validator(mode="after")
+    def require_chat_answer(self):
+        if self.action == "chat" and not (self.chat_reply and self.chat_reply.strip()):
+            raise ValueError("A conversational turn requires an answer")
+        return self
 
     @field_validator("constraints", "excluded_strains", "agents", mode="before")
     @classmethod
@@ -43,7 +51,7 @@ class DesignRequest(StructuredOutput):
 
 
 class ExecutionPlan(StructuredOutput):
-    route: Literal["design", "explain", "remove", "alternative", "knowledge", "clarification"]
+    route: Literal["design", "explain", "remove", "alternative", "knowledge", "chat", "clarification"]
     agents: list[AgentKey]
     evidence: Literal["search", "reuse", "none"]
 
@@ -55,10 +63,10 @@ class ExecutionPlan(StructuredOutput):
             expected = (["literature"] if self.evidence == "search" else []) + [
                 "strain", "interaction", "prediction", "optimization", "review",
             ]
-        elif self.route == "clarification":
+        elif self.route in {"clarification", "chat"}:
             expected = []
             if self.evidence != "none":
-                raise ValueError("Clarification cannot read evidence")
+                raise ValueError("This route has no research tools")
         elif self.route == "knowledge":
             if self.evidence == "reuse":
                 raise ValueError("Knowledge cannot inherit design evidence")
@@ -182,10 +190,16 @@ class Interaction(BaseModel):
 class Intent(BaseModel):
     scenario: Scenario = "general"
     action: Action = "design"
-    member_count: int = Field(default=3, ge=2, le=4)
+    member_count: int = Field(default=3, ge=1)
     stability_weight: float = Field(default=0.45, ge=0, le=1)
     excluded: list[str] = Field(default_factory=list)
     selected_by: Literal["rules", "model", "fallback"] = "rules"
+
+    @model_validator(mode="after")
+    def design_needs_multiple_members(self):
+        if self.action in {"design", "alternative"} and self.member_count < 2:
+            raise ValueError("A design needs at least two members")
+        return self
 
 
 class Member(BaseModel):
@@ -251,7 +265,7 @@ class ReviewResult(BaseModel):
 class TaskInput(BaseModel):
     user_requirement: str = Field(min_length=1, max_length=2400)
     source_task_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
-    focus_community_id: str | None = Field(default=None, max_length=64)
+    focus_community_id: str | None = Field(default=None, max_length=256)
 
     @field_validator("user_requirement")
     @classmethod

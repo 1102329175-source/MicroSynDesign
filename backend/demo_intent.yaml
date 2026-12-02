@@ -14,6 +14,8 @@ knowledge_terms:
   evidence: [证据, 文献, 摘要, doi]
   workflow: [agent, 工作流, 智能体]
   modeling: [fba, gsmm, 代谢模型]
+  ecology: [微生物群落, 生态学, ecology]
 preference_terms:
+  balanced: [兼顾, 均衡, 平衡, balanced]
   stability_first: [稳定, stability]
   function_first: [功能优先, function first]

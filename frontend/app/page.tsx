@@ -160,10 +160,10 @@ export default function Page() {
   async function submit(note: boolean) {
     const text = draft.trim();
     if (!text || chat.running || chat.submitting) return;
-    const canFollow = current?.task_status === "clarification" || (current?.task_status === "completed" && current.final_report);
+    const canFollow = current?.task_status === "clarification" || current?.task_status === "completed";
     const source = canFollow ? current?.task_id : undefined;
     if (await chat.submit(text, source, source ? plan?.community_id : undefined, () => createSession(true), note)) {
-      setDraft("");
+      setDraft(currentDraft => currentDraft.trim() === text ? "" : currentDraft);
       if (!note) { chooseTask(""); choosePlan(""); }
     }
   }

@@ -1,4 +1,5 @@
 import re
+from collections.abc import Collection
 from functools import lru_cache
 from html import unescape
 from urllib.parse import quote
@@ -7,7 +8,7 @@ import httpx
 from pydantic import TypeAdapter, ValidationError
 
 from backend.config import ROOT
-from backend.schemas import Intent, KnowledgeTopic, LiteratureResult, Paper, SearchKeyword, Strain
+from backend.schemas import Intent, KnowledgeTopic, LiteratureResult, Paper, Scenario, SearchKeyword, Strain
 
 DEFAULT_KEYWORDS: dict[str, list[SearchKeyword]] = {
     "soil": ["soil ecology", "nutrient cycling"],
@@ -58,12 +59,15 @@ def bibliography() -> tuple[Paper, ...]:
     return tuple(papers)
 
 
-def query_strain(intent: Intent) -> list[Strain]:
+def eligible_strains(scenario: Scenario, excluded: Collection[str] = ()) -> list[Strain]:
     return [
         strain for strain in catalog()
-        if strain.strain_id not in intent.excluded and
-        (intent.scenario == "general" or strain.scenario in {intent.scenario, "general"})
+        if strain.strain_id not in excluded and (scenario == "general" or strain.scenario in {scenario, "general"})
     ]
+
+
+def query_strain(intent: Intent) -> list[Strain]:
+    return eligible_strains(intent.scenario, intent.excluded)
 
 
 def extract_strain_features(strains: list[Strain]) -> dict:

@@ -135,10 +135,23 @@ class SimulationOptimizer(Protocol):
 
 
 def weight_grid(size: int, config: SimulationConfig = SIMULATION) -> list[tuple[float, ...]]:
-    return [
-        tuple(part / config.grid_units for part in option)
-        for option in sorted({item for p in config.grid_partitions[size] for item in permutations(p)})
-    ]
+    if size in config.grid_partitions:
+        return [
+            tuple(part / config.grid_units for part in option)
+            for option in sorted({item for p in config.grid_partitions[size] for item in permutations(p)})
+        ]
+    if size < 2 or config.extended_grid != "equal-transfer-v1":
+        raise ValueError("No weight grid for this size in the selected scoring snapshot")
+    # Start with two units each, then transfer one unit between each ordered pair.
+    # There are 1 + n(n-1) configurations, including an exact equal-weight baseline.
+    units = [2] * size
+    denominator = 2 * size
+    grid = [(1 / size,) * size]
+    for donor, recipient in permutations(range(size), 2):
+        units[donor], units[recipient] = 1, 3
+        grid.append(tuple(value / denominator for value in units))
+        units[donor] = units[recipient] = 2
+    return grid
 
 
 def assemble(
@@ -167,8 +180,10 @@ def optimize_community(
 ) -> tuple[list[Community], int]:
     candidates = []
     evaluations = 0
-    grid = weight_grid(intent.member_count, config)
     strains = [strain for strain in strains if strain.strain_id not in intent.excluded]
+    if intent.member_count > len(strains):
+        return [], 0
+    grid = weight_grid(intent.member_count, config)
     for group in combinations(strains, intent.member_count):
         group = list(group)
         ids = {strain.strain_id for strain in group}

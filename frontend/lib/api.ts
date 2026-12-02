@@ -8,7 +8,8 @@ export const relations: Record<Relation, string> = {
 export const relationColors: Record<Relation, string> = {
   exchange: "#0e9e90", complement: "#4d78d5", competition: "#d18947", antagonism: "#b83d66", unknown: "#99a9bb",
 };
-export const memberColors = ["#16a594", "#5777c4", "#80ba83", "#d6a661"];
+export const memberColors = ["#16a594", "#5777c4", "#80ba83", "#d6a661", "#b56899",
+  "#6e99bc", "#aa7249", "#8d75af", "#537f60", "#b85859"];
 export const statuses: Record<Status, string> = {
   running: "运行中", completed: "已完成", failed: "执行失败", cancelled: "已中断", clarification: "待补充",
 };

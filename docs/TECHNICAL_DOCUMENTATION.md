@@ -152,7 +152,7 @@ HTTPX 对远端 SSE 按索引拼接 `delta.tool_calls`，并累计文本片段�
 
 | Agent | 目的、职责和输入 | 工具与输出 | 失败处理和衔接 |
 | --- | --- | --- | --- |
-| Master | 接收自然语言、历史意图、焦点成员和澄清记录。识别操作、抽取目标、构建计划 | 一次 JSON 模型请求，输出 `DesignRequest`。代码编译 `ExecutionPlan` | 解析失败走 YAML 规则。缺少必要上下文生成澄清。模型只建议已知 Agent |
+| Master | 接收用户原话、近期消息、焦点方案、各场景库存与待处理请求 | 一次 JSON 模型请求输出 `DesignRequest`。设计操作编译为 `ExecutionPlan`，开放对话使用 `chat_reply` 直接答复 | 按排除后的 SIM 候选数校验人数。模型不可用时可继续本地设计和概念问答 |
 | Literature | 根据已验证场景选择公共生态主题词，读取资料并排序 | `search_literature` 返回 `LiteratureResult`。模型以 `LiteratureAnnotation` 建议书目下标 | 请求失败选默认关键词，远端检索失败用本地书目和降级原因。向 Review 提供出处 |
 | Strain | 根据场景和排除项载入 SIM 档案。输出角色、接口、通路和筛选依据 | `query_strain` 与 `extract_strain_features`。模型输出 `StrainAnnotation`，代码返回 `Candidate` 列表 | 模型注释失败使用档案分类，Python 工具失败结束任务。与 Literature 并行 |
 | Interaction | 解释已算出的模拟喂养、互补、竞争和显式拮抗 | `analyze_metabolic_interaction` 返回 `Interaction` 列表，`InteractionAnnotation` 只决定已有关系关注顺序 | 模型注释失败仍使用已有边，计算失败结束。边流向评分、优化和审核 |
@@ -189,6 +189,7 @@ flowchart TD
 flowchart TD
   Start["START"] --> Master["Master 与执行计划校验"]
   Master -->|"待澄清"| Ask["发出澄清问题"]
+  Master -->|"开放对话"| Chat["返回模型答复"]
   Master -->|"新建或替代需新资料"| Lit["Literature"]
   Master -->|"新建或替代需新资料"| Strain["Strain"]
   Lit --> Join["等待两个并行节点"]
@@ -210,6 +211,7 @@ flowchart TD
   Review -->|"知识答复"| Answer["输出概念与可选引用"]
   Review -->|"审核失败"| Failure["记录失败终态"]
   Ask --> End["END"]
+  Chat --> End
   Report --> End
   Answer --> End
   Failure --> End
@@ -222,6 +224,9 @@ flowchart TD
 | 移除 | 用户在当轮明确指定一个实际存在于所选方案的 SIM 编号或名称。原成员与剩余成员在同一评分配置下重算，剩余权重除以其总和。输出一份对照与剩余方案 |
 | 替代 | 保留原成员集合供排除。相同场景且已有文献时，Master 可建议跳过文献检索。其余步骤保持完整 |
 | 知识问答 | 按受控主题返回本地概念说明。可选文献查询，必经来源检查。答复保存到会话，报告中心只索引实际生成的报告 |
+| 开放对话 | Master 在同一次结构化响应中给出自然语言答复。闲聊、润色和围绕上一条答复的讨论写入会话与执行记录。后续设计可以接着此前的澄清和所选方案继续 |
+
+用户从历史消息继续时，`Store.conversation` 只读取本会话截至该任务的最近 8 条请求、答复或澄清消息，每条最多 1200 字符。研究笔记单独保存。提交时把上下文写入启动快照，进程恢复可重用同一份输入。历史版本因“四人上限”留下的澄清会重新读取原始需求中的人数。
 
 澄清任务保存 `DesignRequest`、合并的补充上下文和焦点方案编号，返回 `clarification` 终态。回复澄清生成新任务和新检查点。它会继承正确的来源方案，保持旧记录可审计。用户可显式选择同会话的已完成任务或澄清任务。取消在同一事务内结束任务、消息和未完成尝试，写入 Terminal 后再取消进程内协程。服务重启时使用已保存的请求、业务终态和同步写入的图检查点续跑。 [运行时与恢复流程](PHASE_5_ARCHITECTURE.md)
 
@@ -282,7 +287,9 @@ $$
 
 $\lambda$ 由 `balanced=0.45`、`stability_first=0.70`、`function_first=0.25` 选择。计算后分别将三个显示值舍入到两位小数。分数维度为 0–100 的演示指标，不能解释为通量、真实稳定概率或生物学效应量。
 
-`simulation.yaml` 保存系数、边亲和、成员数 2–4 的权重整数分区、分母 10、返回方案上限和版本。每个候选成员组合中比较所有配置分区的不同排列，以综合分取优，平局按稳定性处理，再对组合全局排序。等权基线允许连续的相对比例。因此三成员等权基线可能超出整数权重网格，数值可高于枚举结果。偏好敏感性只改变同一候选方案的综合评分权重，不重新进行组合搜索。
+人数由 `tools/knowledge.py` 中的 `eligible_strains` 核对，至少两位，上限取当前场景扣除排除项后的库存。土壤、水环境目前各有 6 位可用，通用场景有 10 位。`simulation.yaml` 保留 2–4 位成员的整数分区和分母 10，既有三成员基准仍评估 240 次。
+
+较大组合使用随评分快照保存的 `extended_grid: equal-transfer-v1`。对每组 $n$ 位成员，先比较等权 $1/n$，然后依次从一位成员向另一位转移 $1/(2n)$ 的权重。每组有 $1+n(n-1)$ 个正权重配置，按综合分、稳定性选优。土壤五成员对应 6 种成员组合，每组 21 套权重，共 126 次评估。未记录扩展策略的历史快照仍按其原有网格复算。偏好敏感性只改变同一候选方案的综合评分权重。
 
 `backend/simulation_profiles/` 中提供 `simulation-v2-function-priority`。其功能分为 $100(0.80A+0.10D+0.10I)$，三种稳定性权重依次为 0.30、0.70 和 0.15。`MICRO_SCORING_PROFILE` 选择当前版本，默认仍为 v1。设计和替代使用当前配置，解释沿用历史快照，移除用完整历史配置重算前后对照。新建和替代保存 `search_range`。可用 `uv run --locked python -m scripts.replay_scoring` 离线核验。 [命令与回归样例](EVIDENCE_AND_SCORING_BENCHMARK.md#归档与复算)
 
@@ -437,6 +444,7 @@ uv run --locked python scripts/demo.py --live
 | `frontend/e2e/workbench.spec.ts` | 实际浏览器的项目会话、多轮、增量、并行、历史、刷新、取消、断流和窄屏 |
 | `tests/conftest.py` | 隔离项目配置，Mock 测试无需真实凭证 |
 | `tests/test_workflow.py` | 模拟边、规则分、组合约束、正式任务与报告、解释和移除短路径、澄清恢复、知识分流、取消、SSE 游标与故障审核 |
+| `tests/test_conversation.py` | 五成员原句、库存与排除、改人数与切换场景、旧澄清恢复、开放聊天、历史消息范围和模拟结果复算 |
 | `tests/test_integrations.py` | 深度检验 DeepSeek 请求和 Function Calling、重复检索合并、并发屏障、Europe PMC Mock、HTTP/协议/Schema 降级、模型超时 |
 | `tests/test_provider_switching.py` | 五种供应商请求适配、SSE JSON 与工具调用、凭证隔离、Demo 和地址校验 |
 | `tests/test_scoring_benchmark.py` | 评分配置 Schema、确定性排名、约束、工作区内切换、历史复算、证据来源 |
@@ -448,11 +456,28 @@ uv run --locked python scripts/demo.py --live
 
 第五阶段的浏览器测试、真实 DeepSeek 任务、SQLite 交叉核对与截图见 [第五阶段验收](PHASE_5_ARCHITECTURE.md)。
 
+对话调整后，在隔离工作区使用真实 `deepseek-flash` 验证了两轮。按原句请求五成员土壤模拟设计，收到 8 次模型响应，执行 8 次 Python 工具调用，评估 126 组成员与权重，输出 3 套五成员方案。接着请助手为方案写展板标题，收到 1 次模型响应，回答使用了上轮成员数，工具调用为 0。两轮均未触发模型回退，文献检索在本次验证中使用本地书目。另一次只读验证载入旧澄清快照，Master 根据“按原要求继续”恢复为五成员设计。
+
+本次 Windows 回归通过 66 项 pytest 测试、5 个 Playwright 浏览器场景、TypeScript 检查和 Next.js 生产构建。独立 Demo 工作区也完成了六轮同源 HTTP 验证，三成员基准仍为 240 次评估。
+
+### 长提示词实测
+
+在新会话原样发送示例。按换行统一为 LF、去掉首尾空白计，原文 1,363 字符，排除编号 `SIM-004` 从第 1,314 个字符开始。两次真实 DeepSeek 设计均核对了发给 Master 的本轮消息与示例逐字相同。另一次写作请求在已有方案的会话中执行。[公开提示词](../data/demo/soil-five-member-prompt.zh-CN.txt)
+
+| 输入 | 观察到的执行路径 | 验收结果 |
+| --- | --- | --- |
+| 五成员设计，第一次 | 模型识别出人数、偏好与排除项，结构化响应未通过校验，`decision_source=fallback` | 本地规则接手，8 次 Python 工具调用后生成报告 |
+| 同一委托，新会话复测 | `decision_source=model`，8 次模型响应，8 次 Python 工具调用 | 生成报告。两次设计均保留 1 套五成员方案，排除项均生效，21 次权重评估均可离线复算 |
+| 1,497 字展板写作请求 | `route=chat`，1 次模型响应，工具调用为 0 | 标题和图注承接了上一轮的成员数与可行组合数量，答复存入会话 |
+
+两次设计的 Europe PMC 检索均超时，均采用 4 条本地方法书目。`model_fallbacks` 记录模型侧异常，`literature.retrieval_issue` 记录文献服务异常。本轮正文进入 Master 的上限为 2,400 字符，2,401 字符的 API 请求返回 HTTP 422。历史对话按所选任务向前取最近 8 条，每条至多 1,200 字符。人数、排除项和偏好影响计算。示例中的地块含水情况保留在原始需求中，现行评分输入没有含水量字段。[请求 Schema](../backend/schemas.py) · [会话读取](../backend/store.py) · [评分实现](../backend/tools/computation.py)
+
 ## 第十七章 当前已知限制
 
-- **Implemented** 运行数据限于虚构 SIM 样本。代谢相关字段表示抽象接口。规则分用于演示比较。
+- **Implemented** 设计使用 10 条虚构 SIM 档案和抽象接口。内置 4 条真实论文书目作为方法背景。工具实际执行并保存结果，SIM 规则分用于同一设定下的方案比较。
+- **Planned** 接入真实菌株时需支持菌株级标识、资料来源及逐项功能证据。目前筛选读取随附 JSON，`Strain` 限定 SIM 编号和模拟证据级别，Review 按同一目录核对档案。真实组合的效果还需要适用的模型与独立数据验证。[档案读取](../backend/tools/knowledge.py) · [审核实现](../backend/tools/report.py)
 - **Partial** Europe PMC 返回依赖网络与查询结果。摘要分类有启发式限制，审核追溯记录和链接，全文和实验条件需要科研人员复核。
-- **Partial** 模型输出经规则约束，本地知识问答限于支持的概念。浏览器展示已组装的段落与 Agent 事件。
+- **Partial** 开放式对话需要可用的模型。离线模式可用本地概念说明和确定性设计工具。浏览器展示已组装的答复段落与 Agent 事件。
 - **Partial** 模型与 SQLite 部署为本地单进程。缺失的旧评分输入如实展示。不同历史版本应保存明确输入和配置。
 - **Planned** 真实 GSMM、FBA、真实实验数据、机器学习训练及真实实验验证。当前软件结果没有实验校准或外部生物验证。
 
@@ -507,9 +532,10 @@ def predict_community_function(
 | --- | --- |
 | `945be6f` | 首版本地原型。固定 LangGraph、Demo SIM 数据、SQLite、SSE、网络和报告 |
 | `a87ea54c304a3603ee2cf93e06eb5e8ccf9b5560` | 第二阶段。DeepSeek Chat Completions、Agent/Tool Registry、并行节点、模型回退与澄清 |
-| 第三阶段工作区，FastAPI 0.3.0 | 执行计划控制五种业务路线，复用历史产物，确立证据与计算审核，新增长期技术文档 |
-| 第五阶段工作区，FastAPI 0.5.0 | 业务库 v1、项目与消息、独立运行尝试、检查点恢复与科研对话工作台 |
-| 第四阶段工作区，FastAPI 0.4.0 | 支持按配置切换模型与评分版本，加入固定证据基准、任务归档核验和多配置回归 |
+| 第三阶段 `c157c4f`，FastAPI 0.3.0 | 执行计划控制五种业务路线，复用历史产物，确立证据与计算审核，新增长期技术文档 |
+| 第四阶段 `a9a1d23`，FastAPI 0.4.0 | 支持按配置切换模型与评分版本，加入固定证据基准、任务归档核验和多配置回归 |
+| 第五阶段 `c4519d4`，FastAPI 0.5.0 | 业务库 v1、项目与消息、独立运行尝试、检查点恢复与科研对话工作台 |
+| 对话与人数调整，业务库 v1 | 增加开放对话、库存校验、较大组合权重搜索与旧澄清恢复。长提示词实测见第十六章 |
 
 重要选择为保持现有 HTTPX 和 LangGraph 技术栈，使用 Pydantic 限定模型建议，由 Python 持有真正的调度、科学计算和文献边界。历史跟踪使用 SQLite Task JSON 和 Checkpointer。报告保存配置快照。尚待完善的工作和验收依据记录在路线图。 [开发路线图](DEVELOPMENT_ROADMAP.md) · [修改前架构审查](PHASE_3_ARCHITECTURE_REVIEW.md)
 
@@ -517,7 +543,9 @@ def predict_community_function(
 
 > 你正在维护 MicroSynDesign 本地 AI4S 工作台。先查看 Git 状态与实际远端分支，保留用户未提交的修改。阅读 README、技术文档、路线图及第三方声明。所有接口和技术判断以当前代码和运行结果为准。
 >
-> 从 `backend/workflow.py`、`backend/schemas.py`、`backend/tools/registry.py` 理解执行计划、工具权限和审核门槛。新建、解释、移除、替代和知识问答各有路径。移除对象须由用户明确指定，知识答复不生成设计报告。计算只使用 SIM 档案。发布材料区分公开文献证据、算法结果和实验验证。
+> 从 `backend/workflow.py`、`backend/schemas.py`、`backend/tools/registry.py` 理解执行计划、工具权限和审核门槛。新建、解释、移除、替代、知识问答和开放对话各有路径。复查人数时，按场景候选库及排除条件核算，并运行 `tests/test_conversation.py`。移除对象须由用户明确指定。设计计算只使用 SIM 档案，发布材料区分公开文献证据、算法结果和实验验证。
+>
+> 复查长提示词时，使用 `data/demo/soil-five-member-prompt.zh-CN.txt` 新建会话，核对末段排除项、1 个成员集合和 21 次权重评估。分别查看 `decision_source`、`model_fallbacks` 与 `literature.retrieval_issue`，用来定位模型校验或检索问题。若本轮涉及真实菌株数据，先核对档案来源、证据类型和 Review 校验的适用范围。
 >
 > 修改执行行为前读 `docs/DATABASE_SCHEMA.md` 和 `docs/PHASE_5_ARCHITECTURE.md`。使用 `traced` 与 `AgentRun.invoke` 登记实际运行，关联公开摘要、证据和科研产物。新写路径必须同时覆盖重复事件、中断和恢复。
 >

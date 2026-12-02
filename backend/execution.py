@@ -7,6 +7,7 @@ from fastapi.encoders import jsonable_encoder
 from backend.agents.registry import AGENTS
 from backend.events import WorkflowEvent
 from backend.schemas import Community, DesignRequest, Intent, Interaction, LiteratureResult, Strain, Task, TaskInput
+from backend.tools.member_count import requested_count
 from backend.workflow import DesignState
 
 logger = logging.getLogger(__name__)
@@ -17,8 +18,15 @@ def graph_input(task, request, previous, pending):
     focus_id = request.focus_community_id
     if pending:
         context = pending.intermediate_results
-        inputs["pending_request"] = DesignRequest.model_validate(context["design_request"])
         inputs["pending_requirement"] = context.get("request_context", pending.user_requirement)
+        parsed = DesignRequest.model_validate(context["design_request"])
+        # Older workspaces stored a default of three after rejecting a clear size.
+        if "两个、三个还是四个" in (parsed.clarification_question or ""):
+            original = requested_count(inputs["pending_requirement"])
+            if original is not None:
+                parsed = parsed.model_copy(update={"member_count": original})
+        inputs["pending_request"] = parsed
+        inputs["pending_task_id"] = pending.task_id
         focus_id = focus_id or context.get("focus_community_id")
     if previous:
         inputs["source_task_id"] = previous.task_id
@@ -88,6 +96,7 @@ class ExecutionService:
             previous = db.get_task(task.source_task_id) if task.source_task_id else None
             pending = db.get_task(launch["pending"]) if launch.get("pending") else None
             inputs = graph_input(task, request, previous, pending)
+            inputs["conversation"] = launch.get("conversation", [])
             config = {"configurable": {"thread_id": task.task_id}}
             checkpoint = await self.graph.aget_state(config) if recovering else None
             final = checkpoint.values if checkpoint and checkpoint.values else {}
@@ -117,6 +126,10 @@ class ExecutionService:
                 "plans", "evaluations", "audit", "audit_emphasis", "scoring_version",
                 "scoring_config", "sensitivity", "removal_comparison", "search_range")
         intermediate = {key: jsonable_encoder(final[key]) for key in keys if key in final}
+        if final["execution_plan"].route in {"chat", "knowledge"}:
+            intermediate["pending_task_id"] = inputs.get("pending_task_id")
+            focus = inputs.get("focus")
+            intermediate["focus_community_id"] = focus.community_id if focus else None
         if final["design_request"].needs_clarification:
             focus = inputs.get("focus")
             prior = inputs.get("pending_requirement", "")

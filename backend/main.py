@@ -136,28 +136,31 @@ def create_app(settings: Settings | None = None):
     async def submit(session_id: str, request: TaskInput):
         require_session(session_id)
         db = store()
-        pending = None
         if request.source_task_id:
             source = require_task(request.source_task_id)
             if source.session_id != session_id or source.task_status not in {"completed", "clarification"}:
                 raise HTTPException(409, "追问来源必须是本会话的已完成任务或待澄清任务")
-            pending = source if source.task_status == "clarification" else None
-            previous = source if not pending else None
         else:
-            history = db.list_tasks(session_id)
-            pending = history[0] if history and history[0].task_status == "clarification" else None
-            previous = next((
-                item for item in history if item.task_status == "completed" and item.intermediate_results.get("intent")
-                and item.intermediate_results["intent"]["action"] != "knowledge"
-            ), None) if not pending else None
-        if pending and pending.source_task_id:
-            previous = require_task(pending.source_task_id)
+            source = next((t for t in db.list_tasks(session_id) if t.task_status in {"completed", "clarification"}), None)
+        pending = None
+        previous = source
+        if source:
+            info = source.intermediate_results
+            if source.task_status == "clarification":
+                pending = source
+                previous = db.get_task(source.source_task_id) if source.source_task_id else None
+            elif info.get("execution_plan", {}).get("route") in {"knowledge", "chat"}:
+                pending = db.get_task(info["pending_task_id"]) if info.get("pending_task_id") else None
+                previous = db.get_task(source.source_task_id) if source.source_task_id else None
+                if not request.focus_community_id and info.get("focus_community_id"):
+                    request = request.model_copy(update={"focus_community_id": info["focus_community_id"]})
         if request.focus_community_id:
             plans = previous.intermediate_results.get("plans", []) if previous else []
             if not any(plan["community_id"] == request.focus_community_id for plan in plans):
                 raise HTTPException(422, "所选方案不属于来源任务")
         service = app.state.execution
         launch = {"request": request.model_dump(), "pending": pending.task_id if pending else None,
+                  "conversation": db.conversation(session_id, source.task_id if source else None),
                   "configuration": service.configuration()}
         try:
             task = db.start(session_id, request.user_requirement, settings.mode, previous.task_id if previous else None, launch)
