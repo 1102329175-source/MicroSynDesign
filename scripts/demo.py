@@ -37,7 +37,10 @@ def run_demo(base_url: str, live: bool = False):
             assert (health["mode"], health["provider"], health["model"]) == ("model", "deepseek", "deepseek-flash")
         else:
             assert health["mode"] == "demo", "Start the service with LLM_PROVIDER=demo, or pass --live."
-        session = client.post("/api/sessions").raise_for_status().json()["session_id"]
+        project = client.post("/api/projects", json={"name": "科研工作台 HTTP 验收"}).raise_for_status().json()
+        session = client.post("/api/sessions", json={"project_id": project["project_id"]}).raise_for_status().json()["session_id"]
+        note = client.post(f"/api/sessions/{session}/messages", json={"content": "核对运行记录与报告。"}).raise_for_status().json()
+        assert note["task_id"] is None
 
         design, events = submit(client, session, "为竞赛演示设计一个土壤养分转化的 SIM 模拟群落，包含三个成员，优先关注稳定性。")
         result = design["intermediate_results"]
@@ -77,6 +80,11 @@ def run_demo(base_url: str, live: bool = False):
 
         history = client.get(f"/api/sessions/{session}").raise_for_status().json()
         assert len(history["tasks"]) == (4 if live else 6)
+        assert len(history["messages"]) == 1 + 2 * len(history["tasks"])
+        runtime = client.get(f"/api/tasks/{design['task_id']}/runtime").raise_for_status().json()
+        assert all(r["status"] == "completed" for r in runtime["runs"])
+        assert {r["run_id"] for r in runtime["runs"]} == {a["run_id"] for a in runtime["artifacts"]}
+        assert runtime["messages"][-1]["content"] == design["reply"]
         endpoint = f"/api/tasks/{design['task_id']}/report"
         report = client.get(endpoint).raise_for_status()
         assert "attachment" in report.headers["content-disposition"]
@@ -84,6 +92,7 @@ def run_demo(base_url: str, live: bool = False):
         print("Agents:", " -> ".join(completed))
         print("Evaluated:", result["evaluations"], "| plans:", len(result["plans"]), "| history:", len(history["tasks"]))
         print("Evidence:", result["literature"]["retrieval"], result["literature"]["retrieval_issue"])
+        print("Messages:", len(history["messages"]), "| runs:", len(runtime["runs"]), "| artifacts:", len(runtime["artifacts"]))
         print("Report:", base_url.rstrip("/") + endpoint)
 
 

@@ -1,11 +1,12 @@
 from datetime import datetime, timezone
 from typing import Literal
+from uuid import uuid4
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 EventName = Literal[
     "agent_started", "agent_progress", "agent_completed", "agent_failed", "tool_started",
-    "tool_completed", "tool_failed", "model_fallback", "clarification_required", "message_delta", "terminal",
+    "tool_completed", "tool_failed", "model_fallback", "clarification_required", "message_delta", "task_resumed", "terminal",
 ]
 
 
@@ -16,6 +17,10 @@ class WorkflowEvent(BaseModel):
     status: str
     timestamp: str
     detail: str
+    uid: str = Field(default_factory=lambda: uuid4().hex)
+    run_id: str | None = None
+    call_id: str | None = None
+    snapshot: dict | None = None
     tool: str | None = None
     text: str | None = None
 

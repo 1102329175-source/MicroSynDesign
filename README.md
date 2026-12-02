@@ -2,7 +2,7 @@
 
 面向科研流程和竞赛演示的本地 Web 原型。DeepSeek Master Agent 将自然语言转化为受约束的执行计划。工作台支持新建设计、解释历史方案、移除对照、推荐替代和概念问答。完整设计并行检索文献与档案，经互作分析、规则评分和审核生成 Markdown。模拟实体、抽象接口、相对权重和规则分数均标为 **Simulation**。
 
-[完整技术文档](docs/TECHNICAL_DOCUMENTATION.md) · [开发路线图](docs/DEVELOPMENT_ROADMAP.md) · [文献证据与评分基准](docs/EVIDENCE_AND_SCORING_BENCHMARK.md)
+[完整技术文档](docs/TECHNICAL_DOCUMENTATION.md) · [工作台架构与验收](docs/PHASE_5_ARCHITECTURE.md) · [数据库 ER 图与迁移](docs/DATABASE_SCHEMA.md) · [开发路线图](docs/DEVELOPMENT_ROADMAP.md) · [文献证据与评分基准](docs/EVIDENCE_AND_SCORING_BENCHMARK.md)
 
 ## Windows 一键启动
 
@@ -15,15 +15,16 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\start.ps1
 - 工作台 [http://127.0.0.1:3020](http://127.0.0.1:3020)
 - API 文档 [http://127.0.0.1:8020/docs](http://127.0.0.1:8020/docs)
 - 依赖已安装时可追加 `-SkipInstall`。保持启动终端运行，按 Ctrl+C 停止两个服务。
-- 日志在 `workspace/logs/`。SQLite 保存在 `workspace/`，每个已完成任务另存一份 Markdown 到 `workspace/reports/`。两个服务使用本机回环地址。
+- 日志在 `workspace/logs/`。业务库 `microsyn.sqlite3` 和图检查点 `checkpoints.sqlite3` 位于工作区。生成报告的任务另存一份 Markdown 到 `reports/`。两个服务使用本机回环地址。
+- 首次打开旧工作区会先备份再迁移。备份与恢复命令见 [数据库维护说明](docs/DATABASE_SCHEMA.md)。
 
 ## 演示案例
 
-在 AI 对话工作台选择土壤示例并发送。
+打开网页即进入对话工作台。点击左栏「研究项目」旁的加号可创建项目，再点「新建研究会话」。选择土壤示例并发送，或用「记笔记」保存一条独立的研究记录。
 
 > 设计一个土壤养分转化的模拟群落，包含三个成员，希望兼顾功能互补和稳定性。
 
-在任务侧栏查看 Agent 状态，在对话中展开真实工具调用记录。使用 Demo 规则时，示例评估 240 个成员与权重组合，保留 3 个方案。第一方案由晨屿、岚桥、青砾组成，模拟权重为 40%、30%、30%，功能规则分 92.40，稳定性指标 95.00，综合分 94.22。
+右侧检查器显示并行节点、起止时间、输入输出及实际工具调用；中间可切换方案、网络、文献、评分基线、审核与报告。使用 Demo 默认配置时，示例评估 240 个模拟成员与权重组合，保留 3 个方案。刷新后会从数据库还原消息、运行尝试和产物。
 
 1. 打开「互作网络」，切换「接口交换图」。点选节点或边检查规则，也可展开「节点与边列表」。
 2. 回到当前会话，解释、推荐替代或移除成员。解释沿用原方案及分数。收到移除澄清后回复所选成员名或 SIM 编号，系统重算同一方案的移除前后指标。
@@ -35,7 +36,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\start.ps1
 uv run --locked python scripts/demo.py
 ```
 
-第三阶段以 `deepseek-flash` 完成真实联调，Europe PMC 在该次验证中在线返回。环境切换、隔离工作区与端口说明见 [技术文档](docs/TECHNICAL_DOCUMENTATION.md#第十五章-部署与开发环境)。
+第五阶段用 Windows Edge 和正式前端从网页提交真实 `deepseek-flash` 任务，收到 8 次模型响应并完成 8 次 Python 工具调用，刷新后可恢复报告。该次 Europe PMC 超时，使用本地方法书目。环境和证据见 [第五阶段记录](docs/PHASE_5_ARCHITECTURE.md)。
 
 ## 可选配置
 
@@ -60,7 +61,8 @@ uv run --locked python scripts/demo.py
 
 | 路径 | 内容 |
 | --- | --- |
-| `backend/main.py` | FastAPI、后台任务、事件回放和报告下载 |
+| `backend/main.py`、`backend/workbench_api.py`、`backend/execution.py` | REST、SSE 与检查点续跑 |
+| `backend/store.py`、`backend/database.py`、`backend/resources.py`、`backend/run_records.py` | 业务事务、版本迁移、科研产物与运行记录 |
 | `backend/workflow.py` / `backend/agents.yaml` | LangGraph 图、节点输入输出、职责与工具配置 |
 | `backend/llm/` / `backend/agents/` | 模型流式客户端、JSON Schema、Agent 注册与工具调用 |
 | `backend/tools/` | 意图、资料检索、规则评分、组合优化和报告 |
@@ -73,6 +75,9 @@ uv run --locked python scripts/demo.py
 uv run --locked pytest -q
 npm --prefix frontend run typecheck
 npm --prefix frontend run build
+npm --prefix frontend run test:ui
 ```
+
+浏览器测试自动启动独立的 Demo 服务，使用端口 8325 与 3325。Windows 默认使用 Edge，其他系统可在 frontend 下运行 `npx playwright install chromium`。在已启动的 Demo 工作台上运行 `npm --prefix frontend run demo:browser`，浏览器会创建项目、提交设计、刷新并核对报告，截图保存在 `workspace/phase5-preview/`。对已配置的真实 DeepSeek 服务追加 `-- --live` 会发出实际模型请求。
 
 计算层提供 `SimulationScorer` 和 `SimulationOptimizer` 接口。报告保存评分版本、可复算输入和偏好对照。离线复算命令与不同版本的固定样例见 [证据与评分基准](docs/EVIDENCE_AND_SCORING_BENCHMARK.md#归档与复算)。架构参考和依赖来源见 [第三方声明](THIRD_PARTY_NOTICES.md)。

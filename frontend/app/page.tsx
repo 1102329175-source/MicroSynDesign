@@ -1,32 +1,40 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   BookOpen, ChevronRight, Database, Download, FileText, FlaskConical, House, Menu, MessageSquare,
-  Network as NetworkIcon, Plus, Radio, X,
+  Network as NetworkIcon, Plus, Radio, Settings2, X,
 } from "lucide-react";
 import { Dashboard, Status } from "@/components/dashboard";
-import { Design, Markdown } from "@/components/design";
+import { Design } from "@/components/design";
+import { Markdown } from "@/components/markdown";
+import { PaperLibrary, ProjectSwitcher } from "@/components/project-switcher";
 import { Composition, Empty, Network, Simulation } from "@/components/visuals";
 import { useSession } from "@/hooks/use-session";
-import { api, post, scenarios, timeLabel, type Overview, type Paper, type Session, type Strain, type Task, type TaskSummary } from "@/lib/api";
+import { api, post, scenarios, timeLabel, type Health, type Project, type Overview, type Paper, type Session, type Strain, type Task, type TaskSummary } from "@/lib/api";
 
 const navigation = [
-  { id: "home", label: "科研总览", icon: House },
   { id: "design", label: "AI 对话工作台", icon: MessageSquare },
+  { id: "literature", label: "文献库", icon: BookOpen },
   { id: "network", label: "菌群可视化", icon: NetworkIcon },
   { id: "strains", label: "菌株知识库", icon: Database },
   { id: "reports", label: "设计报告中心", icon: FileText },
+  { id: "home", label: "科研总览", icon: House },
+  { id: "settings", label: "设置", icon: Settings2 },
 ] as const;
 type View = typeof navigation[number]["id"];
 
 function hashView(): View {
   const hash = location.hash.slice(1);
-  return navigation.find((item) => item.id === hash)?.id ?? "home";
+  return navigation.find((item) => item.id === hash)?.id ?? "design";
 }
 
 export default function Page() {
-  const [view, setView] = useState<View>("home");
+  const [view, setView] = useState<View>("design");
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [projectId, setProjectId] = useState("default");
+  const [health, setHealth] = useState<Health>();
+  const [papers, setPapers] = useState<Paper[]>();
   const [overview, setOverview] = useState<Overview>();
   const [sessions, setSessions] = useState<Session[]>([]);
   const [reports, setReports] = useState<TaskSummary[]>([]);
@@ -41,20 +49,35 @@ export default function Page() {
   const [loading, setLoading] = useState(true);
   const [mobileNav, setMobileNav] = useState(false);
   const [strainId, setStrainId] = useState("");
+  const indexRequest = useRef(0);
+  const restoredProject = useRef<string | null>(null);
 
   const refreshIndex = useCallback(() => {
-    Promise.all([api<Overview>("/overview"), api<Session[]>("/sessions"), api<TaskSummary[]>("/reports")])
-      .then(([data, history, exports]) => {
+    const request = ++indexRequest.current;
+    Promise.all([api<Overview>("/overview"), api<Session[]>("/sessions"), api<TaskSummary[]>("/reports"),
+      api<Project[]>("/projects"), api<Health>("/health"), api<Paper[]>("/literature")])
+      .then(([data, history, exports, projects, health, citations]) => {
+        if (request !== indexRequest.current) return;
+        if (restoredProject.current && !projects.some(p => p.project_id === restoredProject.current)) {
+          const id = history.find(s => s.session_id === localStorage.getItem("microsyn-session"))?.project_id ?? "default";
+          setProjectId(id); localStorage.setItem("microsyn-project", id);
+        }
+        restoredProject.current = null;
+        setProjects(projects); setHealth(health); setPapers(citations);
         setOverview(data); setSessions(history); setReports(exports); setError("");
       })
-      .catch((reason: Error) => setError(reason.message))
-      .finally(() => setLoading(false));
+      .catch((reason: Error) => { if (request === indexRequest.current) setError(reason.message); })
+      .finally(() => { if (request === indexRequest.current) setLoading(false); });
   }, []);
 
   useEffect(() => {
     const route = () => setView(hashView());
     route();
     setSessionId(localStorage.getItem("microsyn-session") || "");
+    restoredProject.current = localStorage.getItem("microsyn-project") || "default";
+    setProjectId(restoredProject.current);
+    setSelectedTask(localStorage.getItem("microsyn-task") || "");
+    setPlanId(localStorage.getItem("microsyn-plan") || "");
     window.addEventListener("hashchange", route);
     refreshIndex();
     return () => window.removeEventListener("hashchange", route);
@@ -67,27 +90,45 @@ export default function Page() {
     window.scrollTo(0, 0);
   }
 
-  function selectSession(id: string) {
+  function chooseTask(id: string) {
+    setSelectedTask(id);
+    if (id) localStorage.setItem("microsyn-task", id); else localStorage.removeItem("microsyn-task");
+  }
+
+  function choosePlan(id: string) {
+    setPlanId(id);
+    if (id) localStorage.setItem("microsyn-plan", id); else localStorage.removeItem("microsyn-plan");
+  }
+
+  function selectSession(id: string, keepDraft = false) {
     setSessionId(id);
     if (id) localStorage.setItem("microsyn-session", id);
     else localStorage.removeItem("microsyn-session");
-    setSelectedTask("");
-    setPlanId("");
-    setDraft("");
+    chooseTask("");
+    choosePlan("");
+    if (!keepDraft) setDraft("");
     navigate("design");
   }
 
-  async function createSession() {
-    const session = await api<Session>("/sessions", post());
-    selectSession(session.session_id);
+  async function createSession(keepDraft = false) {
+    const session = await api<Session>("/sessions", post({ project_id: projectId }));
+    selectSession(session.session_id, keepDraft);
     refreshIndex();
     return session.session_id;
   }
 
-  function newTask() {
+  function chooseProject(id: string) {
+    restoredProject.current = null;
+    setProjectId(id); localStorage.setItem("microsyn-project", id);
+    setArchiveTaskId(""); setArchive(undefined);
     selectSession("");
   }
 
+  async function createProject(name: string) {
+    const project = await api<Project>("/projects", post({ name }));
+    setProjects(old => [project, ...old]); chooseProject(project.project_id); refreshIndex();
+  }
+  function newTask() { void createSession().catch((reason: Error) => setError(reason.message)); }
   const forgetSession = useCallback((id: string) => {
     if (localStorage.getItem("microsyn-session") === id) localStorage.removeItem("microsyn-session");
     setSessionId((current) => current === id ? "" : current);
@@ -96,7 +137,9 @@ export default function Page() {
   const tasks = chat.detail?.tasks ?? [];
   const current = tasks.find((task) => task.task_id === selectedTask) ?? tasks.at(-1);
   const plan = current?.intermediate_results.plans?.find((p) => p.community_id === planId) ?? current?.intermediate_results.plans?.[0];
-  const archiveId = archiveTaskId || reports[0]?.task_id || "";
+  const projectSessions = sessions.filter(s => s.project_id === projectId);
+  const projectReports = reports.filter(r => projectSessions.some(s => s.session_id === r.session_id));
+  const archiveId = archiveTaskId || projectReports[0]?.task_id || "";
 
   useEffect(() => {
     if ((view !== "network" && view !== "reports") || !archiveId) return;
@@ -108,21 +151,20 @@ export default function Page() {
     return () => abort.abort();
   }, [view, archiveId]);
 
-  const open = (task: TaskSummary) => { selectSession(task.session_id); setSelectedTask(task.task_id); };
-  function openResult(target: "network" | "reports") {
-    if (current) { setArchiveTaskId(current.task_id); setArchive(current); }
-    navigate(target);
-  }
+  const open = (task: TaskSummary) => {
+    const owner = sessions.find(s => s.session_id === task.session_id);
+    if (owner) chooseProject(owner.project_id);
+    selectSession(task.session_id); chooseTask(task.task_id);
+  };
 
-  async function submit() {
+  async function submit(note: boolean) {
     const text = draft.trim();
     if (!text || chat.running || chat.submitting) return;
     const canFollow = current?.task_status === "clarification" || (current?.task_status === "completed" && current.final_report);
     const source = canFollow ? current?.task_id : undefined;
-    if (await chat.submit(text, source, source ? plan?.community_id : undefined, createSession)) {
+    if (await chat.submit(text, source, source ? plan?.community_id : undefined, () => createSession(true), note)) {
       setDraft("");
-      setSelectedTask("");
-      setPlanId("");
+      if (!note) { chooseTask(""); choosePlan(""); }
     }
   }
 
@@ -134,29 +176,30 @@ export default function Page() {
   return <div className="shell">
     {mobileNav && <button className="mobile-scrim" aria-label="关闭导航" onClick={() => setMobileNav(false)} />}
     <aside className={"sidebar" + (mobileNav ? " mobile-open" : "")}>
-      <button className="brand" onClick={() => navigate("home")}><span className="brand-icon"><NetworkIcon size={23} /></span>
+      <button className="brand" onClick={() => navigate("design")}><span className="brand-icon"><NetworkIcon size={23} /></span>
         <span><strong>MicroSynDesign</strong><small>微群智设</small></span></button>
-      <button className="button sidebar-new" onClick={newTask}><Plus size={18} />新建设计任务</button>
+      <ProjectSwitcher projects={projects} selected={projectId} select={chooseProject} create={createProject}/>
+      <button className="button sidebar-new" onClick={newTask}><Plus size={18} />新建研究会话</button>
       <nav aria-label="主导航">
         {navigation.map(({ id, label, icon: Icon }) => <button key={id} onClick={() => navigate(id)}
           aria-current={view === id ? "page" : undefined} className={view === id ? "active" : ""}><Icon size={18} />{label}</button>)}
       </nav>
       <div className="sidebar-history">
         <h2>研究会话</h2>
-        {sessions.length ? sessions.map((session) => <button key={session.session_id} title={session.title}
+        {projectSessions.length ? projectSessions.map((session) => <button key={session.session_id} title={session.title}
           onClick={() => selectSession(session.session_id)} className={sessionId === session.session_id && view === "design" ? "active" : ""}>
           <MessageSquare size={15} /><span>{session.title}</span>
         </button>) : <p>暂无历史会话</p>}
       </div>
       <div className="sidebar-foot"><div className="tile-icon muted-tile"><FlaskConical size={18} /></div>
-        <div><strong>本地科研工作区</strong><span>MicroSynDesign v0.3</span></div>
+        <div><strong>本地科研工作区</strong><span>{health?.model || "Simulation"}</span></div>
       </div>
     </aside>
     <div className="main">
       <header className="topbar">
         <div className="breadcrumb">
           <button className="icon-button menu-toggle" aria-label="打开导航" onClick={() => setMobileNav(true)}><Menu size={22} /></button>
-          <span>工作空间</span><ChevronRight size={15} /><strong>{activeNav.label}</strong>
+          <span>{projects.find(p => p.project_id === projectId)?.name || "工作空间"}</span><ChevronRight size={15} /><strong>{activeNav.label}</strong>
         </div>
         <div className="top-actions"><Simulation>{overview?.mode === "model" ? "模型接入 · Simulation" : "Demo · Simulation"}</Simulation>
           <span className="system-state"><Radio size={15} />{error ? "服务不可用" : loading ? "连接中" : "本地服务已连接"}</span></div>
@@ -164,24 +207,36 @@ export default function Page() {
       {error && <div className="error-banner" role="alert">{error}<button className="text-button" onClick={refreshIndex}>重新连接</button></div>}
       <main>
         {view === "home" && <Dashboard overview={overview} onNew={newTask} onOpen={open} navigate={navigate}
-          onOpenPlan={(id) => { setArchiveTaskId(id); setPlanId(""); navigate("network"); }} />}
+          onOpenPlan={(id) => {
+            const report = reports.find(r => r.task_id === id);
+            const owner = sessions.find(s => s.session_id === report?.session_id);
+            if (owner && owner.project_id !== projectId) chooseProject(owner.project_id);
+            setArchiveTaskId(id); choosePlan(""); navigate("network");
+          }} />}
         {view === "design" && <Design
           session={chat.detail} agents={overview?.agents ?? []} active={current} running={chat.running}
-          busy={chat.submitting} error={chat.error} disconnected={chat.disconnected}
+          busy={chat.submitting} error={chat.error} streamIssue={chat.issue} live={chat.runtime}
+          loading={!!sessionId && !chat.detail && !chat.error} retry={chat.reload}
           draft={draft} changeDraft={setDraft} onSubmit={submit} onCancel={chat.cancel}
-          onSelect={(task) => { setSelectedTask(task.task_id); setPlanId(""); }} plan={plan} setPlan={setPlanId}
-          openNetwork={() => openResult("network")} openReport={() => openResult("reports")} />}
-        {view === "strains" && <StrainLibrary requested={strainId} clear={() => setStrainId("")} showBibliography />}
+          onSelect={(task) => { chooseTask(task.task_id); choosePlan(""); }} plan={plan} setPlan={choosePlan}
+          onMember={(id) => { setStrainId(id); navigate("strains"); }} />}
+        {view === "strains" && <StrainLibrary requested={strainId} clear={() => setStrainId("")} />}
+        {view === "literature" && <PaperLibrary papers={papers} error={error}/>}
+        {view === "settings" && <section className="view"><div className="page-heading"><h1>工作区设置</h1></div>
+          <div className="panel settings-panel"><h2>服务端配置</h2><dl><dt>模型供应商</dt><dd>{health?.provider || "Demo"}</dd>
+            <dt>模型</dt><dd>{health?.model || "本地规则"}</dd><dt>评分版本</dt><dd>{health?.scoring_profile || "读取中"}</dd>
+            <dt>在线文献检索</dt><dd>{overview?.literature_online ? "开启" : "关闭"}</dd></dl>
+            <p>在服务端环境变量或项目 .env 中修改配置，重新启动后生效。</p></div></section>}
         {(view === "reports" || view === "network") && <div className="view">
           <div className="page-heading"><div><h1>{view === "reports" ? "设计报告中心" : "菌群可视化"}</h1>
             <p>{view === "reports" ? "查阅历史方案、规则依据和方法背景。" : "比较组分权重，检查抽象互作与接口交换。"}</p></div><Simulation /></div>
           {archiveError && <p className="error-banner" role="alert">{archiveError}</p>}
           <div className="archive-grid">
             <aside className="panel archive-list"><div className="panel-head"><h2>已完成任务</h2></div>
-              {reports.map((task) => <button key={task.task_id} onClick={() => { setArchiveTaskId(task.task_id); setPlanId(""); }}
+              {projectReports.map((task) => <button key={task.task_id} onClick={() => { setArchiveTaskId(task.task_id); choosePlan(""); }}
                 className={archiveId === task.task_id ? "selected" : ""}><FileText size={17} /><span><strong>{task.user_requirement}</strong>
                 <small>{timeLabel(task.created_at)}</small></span></button>)}
-              {!reports.length && <p className="muted archive-empty">{loading ? "正在加载…" : "暂无已完成任务"}</p>}
+              {!projectReports.length && <p className="muted archive-empty">{loading ? "正在加载…" : "暂无已完成任务"}</p>}
             </aside>
             {!archiveId ? <section className="panel"><Empty title="暂无可展示的方案" description="运行一个设计任务后，方案会显示在这里。" />
               <div className="empty-action"><button className="button primary" onClick={newTask}><Plus size={17} />新建设计任务</button></div></section>
@@ -195,7 +250,7 @@ export default function Page() {
                 <div className="panel plan-summary">
                   <div className="panel-head"><div><h2>菌群组成</h2><p>{scenarios[shownPlan.application_context]} · 权重为模拟模型内比例</p></div>
                     <label className="sr-only" htmlFor="network-plan">选择方案</label>
-                    <select id="network-plan" value={shownPlan.community_id} onChange={(event) => setPlanId(event.target.value)}>
+                    <select id="network-plan" value={shownPlan.community_id} onChange={(event) => choosePlan(event.target.value)}>
                       {archivePlans.map((p) => <option key={p.community_id} value={p.community_id}>{p.name}</option>)}
                     </select></div>
                   <div className="plan-body"><Composition members={shownPlan.members} /><div className="scores">
@@ -213,19 +268,15 @@ export default function Page() {
   </div>;
 }
 
-function StrainLibrary({ requested, clear, showBibliography }: { requested: string; clear: () => void; showBibliography: boolean }) {
+function StrainLibrary({ requested, clear }: { requested: string; clear: () => void }) {
   const [data, setData] = useState<Strain[]>();
-  const [papers, setPapers] = useState<Paper[]>([]);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
   const [scenario, setScenario] = useState("");
   const [selection, setSelection] = useState(requested);
   useEffect(() => {
     const abort = new AbortController();
-    Promise.all([
-      api<Strain[]>("/strains", { signal: abort.signal }),
-      api<Paper[]>("/literature", { signal: abort.signal }),
-    ]).then(([strains, citations]) => { setData(strains); setPapers(citations); })
+    api<Strain[]>("/strains", { signal: abort.signal }).then(setData)
       .catch((reason: Error) => { if (!abort.signal.aborted) setError(reason.message); });
     return () => abort.abort();
   }, []);
@@ -265,12 +316,5 @@ function StrainLibrary({ requested, clear, showBibliography }: { requested: stri
         </div> : <Empty title="尚未选择模拟档案" description="选择一条档案查看详细信息。" />}
       </section>
     </div>
-    {showBibliography && <section className="panel bibliography">
-      <div className="panel-head"><div><BookOpen size={19} /><h2>公开方法背景</h2></div></div>
-      <ul>{papers.map((paper) => <li key={paper.doi}><a href={paper.url} target="_blank" rel="noreferrer">{paper.title}</a>
-        <span>{paper.year} · {paper.publication || paper.source} · {paper.doi}
-          {paper.verification && <> · <a href={paper.verification.abstract_url} target="_blank" rel="noreferrer">摘要核对记录</a></>}
-        </span></li>)}</ul>
-    </section>}
   </div>;
 }

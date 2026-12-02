@@ -1,6 +1,7 @@
 import inspect
 import json
 import logging
+from uuid import uuid4
 
 from fastapi.encoders import jsonable_encoder
 from pydantic import ValidationError
@@ -10,6 +11,7 @@ from backend.events import EventName, WorkflowEvent
 from backend.llm.client import LLMClient, ModelError
 from backend.schemas import AgentKey
 from backend.tools.registry import TOOLS
+from backend.trace import tool_summary
 
 logger = logging.getLogger(__name__)
 
@@ -20,11 +22,12 @@ class AgentRun:
         self.state = dict(state)
         self.writer = writer
         self.client = client
+        self.run_id = uuid4().hex
         self.tool_results = {}
         self.tool_arguments = {}
 
     def emit(self, event: EventName, status: str, detail: str, **fields):
-        record = WorkflowEvent.create(event, self.state["task_id"], self.config.name, status, detail, **fields)
+        record = WorkflowEvent.create(event, self.state["task_id"], self.config.name, status, detail, run_id=self.run_id, **fields)
         self.writer(record.model_dump())
 
     def parameters(self, name: str, args: dict | None):
@@ -43,17 +46,18 @@ class AgentRun:
             if args is not None and self.tool_arguments[name] != parameters:
                 raise ModelError("同一节点已用其他参数执行该工具")
             return self.tool_results[name]
-        self.emit("tool_started", "running", spec.description, tool=name)
+        call_id = uuid4().hex
+        self.emit("tool_started", "running", spec.description, tool=name, call_id=call_id, snapshot=parameters.model_dump())
         try:
             output = spec.function(self.state, parameters)
             if inspect.isawaitable(output):
                 output = await output
         except Exception:
-            self.emit("tool_failed", "failed", "工具执行失败", tool=name)
+            self.emit("tool_failed", "failed", "工具执行失败", tool=name, call_id=call_id)
             raise
         self.tool_results[name] = output
         self.tool_arguments[name] = parameters
-        self.emit("tool_completed", "completed", spec.description, tool=name)
+        self.emit("tool_completed", "completed", spec.description, tool=name, call_id=call_id, snapshot=tool_summary(output))
         return output
 
     async def decide(self, payload: dict, *, required_tool: str | None = None):

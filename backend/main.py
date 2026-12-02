@@ -1,26 +1,27 @@
 import asyncio
-import logging
 import sqlite3
 from contextlib import asynccontextmanager
 from typing import Annotated
 
+import aiosqlite
 import httpx
 from fastapi import FastAPI, Header, HTTPException, Query
-from fastapi.encoders import jsonable_encoder
 from fastapi.responses import Response, StreamingResponse
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
+from pydantic import BaseModel
 
+from backend import schemas
 from backend.agents.registry import AGENTS
 from backend.config import Settings
-from backend.events import WorkflowEvent
+from backend.database import workspace_lock
+from backend.execution import ExecutionService
+from backend.workbench_api import workbench_routes
 from backend.llm.client import LLMClient
-from backend.schemas import Community, DesignRequest, Intent, Interaction, LiteratureResult, Strain, Task, TaskInput
+from backend.schemas import Task, TaskInput
+from backend.runtime_models import SessionInput
 from backend.store import Store
-from backend.tools.knowledge import bibliography, catalog
-from backend.workflow import DesignState, build_graph
-
-logger = logging.getLogger(__name__)
-
+from backend.workflow import build_graph
 
 def preview(task: Task):
     return task.model_dump(exclude={
@@ -30,25 +31,28 @@ def preview(task: Task):
 
 def create_app(settings: Settings | None = None):
     settings = settings or Settings()
-    workers: dict[str, asyncio.Task] = {}
 
     @asynccontextmanager
     async def lifespan(app):
-        app.state.store = Store(settings.workspace)
-        async with (
-            AsyncSqliteSaver.from_conn_string(str(settings.workspace / "checkpoints.sqlite3")) as saver,
-            httpx.AsyncClient(timeout=settings.llm_timeout) as http,
-        ):
-            model = LLMClient(settings, http) if settings.mode == "model" else None
-            app.state.graph = build_graph(settings, saver, model)
-            try:
-                yield
-            finally:
-                for worker in list(workers.values()):
-                    worker.cancel()
-                await asyncio.gather(*list(workers.values()), return_exceptions=True)
+        with workspace_lock(settings.workspace):
+            db = app.state.store = Store(settings.workspace)
+            async with (
+                aiosqlite.connect(settings.workspace / "checkpoints.sqlite3") as conn,
+                httpx.AsyncClient(timeout=settings.llm_timeout) as http,
+            ):
+                allowed = [(schemas.__name__, name) for name, cls in vars(schemas).items()
+                           if isinstance(cls, type) and cls.__module__ == schemas.__name__ and issubclass(cls, BaseModel)]
+                saver = AsyncSqliteSaver(conn, serde=JsonPlusSerializer(allowed_msgpack_modules=allowed))
+                model = LLMClient(settings, http) if settings.mode == "model" else None
+                graph = build_graph(settings, saver, model)
+                app.state.execution = service = ExecutionService(db, graph, settings)
+                service.recover()
+                try:
+                    yield
+                finally:
+                    await service.close()
 
-    app = FastAPI(title="MicroSynDesign", version="0.4.0", lifespan=lifespan)
+    app = FastAPI(title="MicroSynDesign", version="0.5.0", lifespan=lifespan)
 
     def store() -> Store:
         return app.state.store
@@ -65,74 +69,7 @@ def create_app(settings: Settings | None = None):
             raise HTTPException(404, "找不到该会话")
         return session
 
-    async def run(task: Task, request: TaskInput, previous: Task | None, pending: Task | None):
-        db = store()
-        try:
-            inputs: DesignState = {"task_id": task.task_id, "requirement": request.user_requirement}
-            focus_id = request.focus_community_id
-            if pending:
-                context = pending.intermediate_results
-                inputs["pending_request"] = DesignRequest.model_validate(context["design_request"])
-                inputs["pending_requirement"] = context.get("request_context", pending.user_requirement)
-                focus_id = focus_id or context.get("focus_community_id")
-            if previous:
-                inputs["source_task_id"] = previous.task_id
-                results = previous.intermediate_results
-                if results.get("intent") and results["intent"]["action"] != "knowledge":
-                    inputs["previous_intent"] = Intent.model_validate(results["intent"])
-                if "literature" in results:
-                    inputs["previous_literature"] = LiteratureResult.model_validate(results["literature"])
-                inputs["previous_strains"] = [Strain.model_validate(item) for item in results.get("strains", [])]
-                if "interactions" in results:
-                    inputs["previous_interactions"] = [Interaction.model_validate(item) for item in results["interactions"]]
-                inputs["previous_scoring_config"] = results.get("scoring_config") or (
-                    {"version": results["scoring_version"]} if results.get("scoring_version") else {}
-                )
-                plans = results.get("plans", [])
-                plan = next(
-                    (p for p in plans if p["community_id"] == focus_id),
-                    plans[0] if plans else None,
-                )
-                inputs["focus"] = Community.model_validate(plan) if plan else None
-            final = {}
-            async for channel, value in app.state.graph.astream(
-                inputs, {"configurable": {"thread_id": task.task_id}},
-                stream_mode=["custom", "values"],
-            ):
-                if channel == "custom":
-                    event = WorkflowEvent.model_validate(value)
-                    config = AGENTS.get(event.agent_name)
-                    db.record(event, config.public() if config else None)
-                else:
-                    final = value
-            keys = ("design_request", "decision_source", "agent_plan", "execution_plan", "intent", "literature", "strains", "features",
-                    "candidates", "interactions", "interaction_explanation", "baseline", "comparison",
-                    "plans", "evaluations", "audit", "audit_emphasis", "scoring_version",
-                    "scoring_config", "sensitivity", "removal_comparison", "search_range")
-            intermediate = {key: jsonable_encoder(final[key]) for key in keys if key in final}
-            if final["design_request"].needs_clarification:
-                focus = inputs.get("focus")
-                prior = inputs.get("pending_requirement", "")
-                intermediate["request_context"] = (prior + "\n" + request.user_requirement).strip()[-4800:]
-                intermediate["focus_community_id"] = focus.community_id if focus else None
-                db.finish(task.task_id, "clarification", intermediate_results=intermediate, reply=final["reply"])
-                return
-            report = final.get("report")
-            if report:
-                path = db.reports / f"{task.task_id}.md"
-                temporary = path.with_suffix(".tmp")
-                temporary.write_text(report, encoding="utf-8")
-                temporary.replace(path)
-            db.finish(
-                task.task_id, "completed", intermediate_results=intermediate,
-                final_report=report, reply=final["reply"],
-            )
-        except asyncio.CancelledError:
-            db.finish(task.task_id, "cancelled", error="任务已中断")
-            raise
-        except Exception:
-            logger.exception("Design workflow failed for %s", task.task_id)
-            db.finish(task.task_id, "failed", error="工作流执行失败。可重新提交并查看服务端日志。")
+    app.include_router(workbench_routes(store, require_session, require_task))
 
     @app.get("/api/health")
     async def health():
@@ -155,7 +92,7 @@ def create_app(settings: Settings | None = None):
         return {
             "mode": settings.mode, "literature_online": settings.literature_online, "simulation": True,
             "agents": [config.public() for config in AGENTS.values()],
-            "counts": {"strains": len(catalog()), "papers": len(bibliography()),
+            "counts": {"strains": len(store().strains()), "papers": len(store().papers()),
                        "tasks": len(tasks), "reports": sum(bool(t.final_report) for t in tasks)},
             "recent": [preview(t) for t in tasks[:6]],
             "recent_plan": recent_plan,
@@ -163,24 +100,29 @@ def create_app(settings: Settings | None = None):
 
     @app.get("/api/strains")
     async def list_strains():
-        return catalog()
+        return store().strains()
 
     @app.get("/api/literature")
     async def list_papers():
-        return bibliography()
+        return store().papers()
 
     @app.get("/api/sessions")
-    async def list_sessions():
-        return store().list_sessions()
+    async def list_sessions(project_id: str | None = None):
+        return store().list_sessions(project_id)
 
     @app.post("/api/sessions", status_code=201)
-    async def new_session():
-        return store().create_session()
+    async def new_session(request: SessionInput | None = None):
+        request = request or SessionInput()
+        if not store().get_project(request.project_id):
+            raise HTTPException(404, "找不到该项目")
+        return store().create_session(request.project_id, request.title)
 
     @app.get("/api/sessions/{session_id}")
     async def get_session(session_id: str):
-        session = require_session(session_id)
-        return {**session, "tasks": list(reversed(store().list_tasks(session_id)))}
+        session = store().session_detail(session_id)
+        if session is None:
+            raise HTTPException(404, "找不到该会话")
+        return session
 
     @app.get("/api/reports")
     async def reports():
@@ -214,24 +156,20 @@ def create_app(settings: Settings | None = None):
             plans = previous.intermediate_results.get("plans", []) if previous else []
             if not any(plan["community_id"] == request.focus_community_id for plan in plans):
                 raise HTTPException(422, "所选方案不属于来源任务")
+        service = app.state.execution
+        launch = {"request": request.model_dump(), "pending": pending.task_id if pending else None,
+                  "configuration": service.configuration()}
         try:
-            task = db.start(session_id, request.user_requirement, settings.mode, previous.task_id if previous else None)
+            task = db.start(session_id, request.user_requirement, settings.mode, previous.task_id if previous else None, launch)
         except sqlite3.IntegrityError as exc:
             raise HTTPException(409, "此会话已有正在运行的任务") from exc
-        worker = asyncio.create_task(run(task, request, previous, pending))
-        workers[task.task_id] = worker
-        worker.add_done_callback(lambda _: workers.pop(task.task_id, None))
+        service.schedule(task, launch)
         return task
 
     @app.post("/api/tasks/{task_id}/cancel")
     async def cancel(task_id: str):
         task = require_task(task_id)
-        if task.task_status == "running":
-            task = store().finish(task_id, "cancelled", error="任务已中断")
-            worker = workers.get(task_id)
-            if worker:
-                worker.cancel()
-        return task
+        return app.state.execution.cancel(task_id) if task.task_status == "running" else task
 
     @app.get("/api/tasks/{task_id}/report")
     async def export_report(task_id: str):

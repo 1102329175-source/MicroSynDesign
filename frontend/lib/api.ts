@@ -17,6 +17,7 @@ export interface Agent { agent: string; label: string; tool: string; description
 export interface Step extends Agent { status: "running" | "completed" | "failed"; detail: string; timestamp?: string }
 export interface WorkflowEvent {
   task_id: string; agent_name: string; status: Status; timestamp: string; detail: string; event: string;
+  run_id?: string; call_id?: string; text?: string;
 }
 export interface ToolEvent extends WorkflowEvent { tool: string }
 export interface Paper {
@@ -40,7 +41,9 @@ export interface Community {
 }
 export interface TaskSummary {
   task_id: string; session_id: string; user_requirement: string; task_status: Status; created_at: string;
+  source_task_id: string | null;
   mode: "demo" | "model"; error: string | null;
+  finished_at?: string | null;
 }
 export interface Task extends TaskSummary {
   agent_steps: Step[]; final_report: string | null; reply: string | null;
@@ -51,11 +54,32 @@ export interface Task extends TaskSummary {
     plans?: Community[]; strains?: Strain[]; evaluations?: number; comparison?: string; scoring_version?: string;
     intent?: { selected_by: "rules" | "model" | "fallback" };
     execution_plan?: { route: string; agents: string[] };
-    literature?: { papers: Paper[]; retrieval: string };
+    baseline?: { function: number; stability: number; overall: number };
+    audit?: { checks: string[] };
+    literature?: { papers: Paper[]; retrieval: "local" | "online" | "fallback"; retrieval_issue?: string | null };
   };
 }
-export interface Session { session_id: string; title: string; created_at: string; updated_at?: string }
-export interface SessionDetail extends Session { tasks: Task[] }
+export interface Project { project_id: string; name: string; description: string; created_at: string; updated_at: string }
+export interface Session { session_id: string; project_id: string; title: string; created_at: string; updated_at?: string }
+export interface Message {
+  message_id: string; session_id: string; task_id: string | null; role: "user" | "assistant";
+  message_type: "note" | "answer" | "request" | "error" | "clarification"; content: string; created_at: string;
+}
+export interface SessionDetail extends Session { tasks: Task[]; messages: Message[] }
+export type RunStatus = "pending" | "running" | "completed" | "failed" | "cancelled" | "skipped";
+export interface Call {
+  call_id: string; run_id: string; tool_name: string; status: Exclude<RunStatus, "pending" | "skipped">; started_at: string | null;
+  finished_at: string | null; duration_ms: number | null; arguments: Record<string, unknown>;
+  result_summary: Record<string, unknown>; error: string | null;
+}
+export interface Run {
+  run_id: string; task_id: string; agent_name: string; status: RunStatus; detail: string;
+  started_at: string | null; finished_at: string | null; duration_ms: number | null;
+  input_snapshot: Record<string, unknown>; output_snapshot: Record<string, unknown>; tool_calls: Call[]; error: string | null;
+}
+export interface Artifact { artifact_id: string; task_id: string; run_id: string | null; kind: string; name: string; path: string; created_at: string }
+export interface Runtime { task: Task; cursor: number; runs: Run[]; messages: Message[]; artifacts: Artifact[] }
+export interface Health { mode: "model" | "demo"; provider: string | null; model: string | null; scoring_profile: string }
 export interface Overview {
   mode: "demo" | "model"; literature_online: boolean; counts: { strains: number; papers: number; tasks: number; reports: number };
   agents: Agent[]; recent: TaskSummary[];

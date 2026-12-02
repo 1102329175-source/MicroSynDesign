@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
+import "katex/dist/katex.min.css";
 import "./globals.css";
+import "./workbench.css";
 
 export const metadata: Metadata = {
   title: "MicroSynDesign · 微群智设",

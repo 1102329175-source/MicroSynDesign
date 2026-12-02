@@ -1,10 +1,11 @@
 import asyncio
 from collections import Counter
 from collections.abc import Awaitable, Callable
-from typing import TypedDict
+from typing_extensions import TypedDict
 
 from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
+from pydantic import TypeAdapter
 
 from backend.agents.registry import AGENTS
 from backend.agents.runner import AgentRun
@@ -18,6 +19,7 @@ from backend.simulation import SimulationConfig, get_simulation_profile, histori
 from backend.tools.computation import RELATIONS, SCENARIOS, analyze_metabolic_interaction, preference_sensitivity, weight_grid
 from backend.tools.intent import fallback_request, prepare_request
 from backend.tools.knowledge import answer_knowledge, catalog
+from backend.trace import input_summary, output_summary
 
 
 class DesignState(TypedDict, total=False):
@@ -59,6 +61,9 @@ class DesignState(TypedDict, total=False):
     report: str
 
 
+NODE_OUTPUT = TypeAdapter(DesignState)
+
+
 async def master(run: AgentRun):
     state = run.state
     text = state["requirement"]
@@ -76,6 +81,7 @@ async def master(run: AgentRun):
     })
     selected_by = "model" if proposed else "fallback" if run.client else "rules"
     proposed = proposed or fallback_request(text, previous, pending, config)
+    run.emit("agent_progress", "running", "正在核对执行计划与会话约束")
     request, intent, plan, target = prepare_request(
         proposed, text, combined, previous, focus, pending, selected_by,
         bool(state.get("previous_literature")),
@@ -278,13 +284,14 @@ def traced(key: AgentKey, node: Node, settings: Settings, client: LLMClient | No
             "simulation": snapshot or config, "report_simulation": snapshot,
         }
         run = AgentRun(key, context, get_stream_writer(), active_client)
-        run.emit("agent_started", "running", run.config.description)
+        run.emit("agent_started", "running", run.config.description, snapshot=input_summary(state))
         try:
             result, detail = await node(run)
+            result = NODE_OUTPUT.validate_python(result)
         except Exception:
             run.emit("agent_failed", "failed", "节点执行失败")
             raise
-        run.emit("agent_completed", "completed", detail)
+        run.emit("agent_completed", "completed", detail, snapshot=output_summary(result))
         return result
 
     return execute
