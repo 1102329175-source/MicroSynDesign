@@ -14,6 +14,7 @@ from pydantic import BaseModel
 from backend import schemas
 from backend.agents.registry import AGENTS
 from backend.config import Settings
+from backend.data_sources import AcquisitionService
 from backend.database import workspace_lock
 from backend.execution import ExecutionService
 from backend.research_api import research_routes
@@ -25,6 +26,7 @@ from backend.llm.client import LLMClient
 from backend.schemas import Task, TaskInput
 from backend.runtime_models import SessionInput
 from backend.store import Store
+from backend.strain_workflow import is_strain_request
 from backend.workflow import build_graph
 
 def preview(task: Task):
@@ -52,7 +54,10 @@ def create_app(settings: Settings | None = None):
                            if isinstance(cls, type) and cls.__module__ == schemas.__name__ and issubclass(cls, BaseModel)]
                 saver = AsyncSqliteSaver(conn, serde=JsonPlusSerializer(allowed_msgpack_modules=allowed))
                 model = LLMClient(settings, http) if settings.mode == "model" else None
-                graph = build_graph(settings, saver, model, research_context={"science": science, "research_files": files})
+                graph = build_graph(settings, saver, model, research_context={
+                    "science": science, "research_files": files, "acquisition": AcquisitionService(science, http),
+                    "science_online": settings.science_online,
+                })
                 app.state.execution = service = ExecutionService(db, graph, settings, files)
                 service.recover()
                 try:
@@ -60,7 +65,7 @@ def create_app(settings: Settings | None = None):
                 finally:
                     await service.close()
 
-    app = FastAPI(title="MicroSynDesign", version="0.6.0", lifespan=lifespan)
+    app = FastAPI(title="MicroSynDesign", version="0.7.0", lifespan=lifespan)
 
     def store() -> Store:
         return app.state.store
@@ -145,9 +150,12 @@ def create_app(settings: Settings | None = None):
     async def submit(session_id: str, request: TaskInput):
         require_session(session_id)
         db = store()
-        if request.task_kind == "literature_review":
+        if (request.task_kind == "standard" and not request.source_task_id and not request.focus_community_id
+                and is_strain_request(request.user_requirement)):
+            request = request.model_copy(update={"task_kind": "strain_research"})
+        if request.task_kind in {"literature_review", "strain_research"}:
             if request.source_task_id or request.focus_community_id:
-                raise HTTPException(422, "文献调研以当前研究请求创建独立任务")
+                raise HTTPException(422, "科学调研以当前研究请求创建独立任务")
             source = None
         elif request.source_task_id:
             source = require_task(request.source_task_id)

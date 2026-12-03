@@ -147,7 +147,8 @@ async def review(run):
         file = await run.invoke("create_artifact", {"file_id": file_id})
         artifacts.append(file.model_dump())
     return {
-        "research": {"sources": [data["source"]], "methods": list(METHODS.values()), "skills": [data["skill"], skill],
+        "research": {"sources": [data["source"]], "methods": [METHODS[name] for name in ("frequency-counts", "snapshot-integrity")],
+                     "skills": [data["skill"], skill],
                      "retrieval": data["retrieval"], "audit": audit_data, "files": artifacts},
         "report": report,
         "reply": f"已审核 {len(citations)} 篇方法文献和 {summary.rows} 条证据。证据表、图表及审核记录可在科研文件中查看。",

@@ -14,7 +14,7 @@ from pydantic import Field
 
 from backend.research_files import FilePolicyError, csv_rows
 from backend.schemas import StructuredOutput
-from backend.scientific_data import Entity, Identifier, Snapshot
+from backend.scientific_data import Entity, Identifier, RECORD, Snapshot
 
 
 FileID = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
@@ -123,7 +123,7 @@ def inspect_dataset(state, args):
                 for entry in Snapshot.model_validate_json(snapshot).records}
     actual = {}
     for saved in contents:
-        record = json.loads(saved["data"])
+        record = RECORD.validate_json(saved["data"]).model_dump(mode="json")
         actual[(saved["entity"], record["record_id"])] = record
     return DatasetResult(dataset=row, entities=dict(Counter(item["entity"] for item in contents)),
                          missing_values=sum(value is None for item in actual.values() for value in item.values()),
@@ -189,6 +189,10 @@ async def read_pdf(state, args):
     row, content = lookup_file(state, args)
     if row["media_type"] != "application/pdf":
         raise FilePolicyError("该文件不是 PDF")
+    return await pdf_text(content)
+
+
+async def pdf_text(content):
     child = await asyncio.create_subprocess_exec(sys.executable, "-I", "-c", PDF_READER,
                     stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
     try:
@@ -204,9 +208,10 @@ async def read_pdf(state, args):
 
 def read_table(state, args):
     row, content = lookup_file(state, args)
-    if row["media_type"] != "text/csv":
-        raise FilePolicyError("仅支持 CSV 表格")
-    rows, truncated = csv_rows(content)
+    delimiters = {"text/csv": ",", "text/tab-separated-values": "\t"}
+    if row["media_type"] not in delimiters:
+        raise FilePolicyError("仅支持 CSV 和 TSV 表格")
+    rows, truncated = csv_rows(content, delimiter=delimiters[row["media_type"]])
     return TableResult(rows=rows, truncated=truncated)
 
 
@@ -222,6 +227,8 @@ def summarize(state, args):
 
 
 def write_file(state, args):
+    if args.path.startswith("inputs/"):
+        raise FilePolicyError("任务输入由用户上传")
     return store_output(state, args.path, args.text.encode(), "agent-output")
 
 

@@ -3,6 +3,7 @@ import type { Runtime } from "../lib/api";
 
 test("科学目录与文献调研工作区支持审核、预览和刷新", async ({ page }, info) => {
   await page.goto("/");
+  await page.getByRole("button", { name: "科学资源", exact: true }).click();
   await page.getByRole("button", { name: "科学数据与数据集" }).click();
   await expect(page.getByRole("heading", { name: "BacDive 食品发酵相关菌株身份样本" })).toBeVisible();
   await page.getByLabel("记录类型").selectOption("strain_records");

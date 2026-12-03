@@ -1,5 +1,7 @@
 # 第六阶段科学数据与研究运行
 
+本页保留第六阶段的交付与验收原貌。菌株调查、领域数据兼容、项目工作区扩展和当前版本见 [第七阶段架构](PHASE_7_ARCHITECTURE.md)。
+
 开发基线为 `2c59840`。本地与远端 main 在开工时一致。基线 66 项 pytest 通过。逐项复核确认了 10 条 SIM 档案、4 条固定书目、模拟专用数据库约束和 Schema、静态候选筛选、固定节点、末端 Review、9 项工具与 3 项模型可见工具、缺少 Skill 注册表和科研文件目录，以及每任务每类型仅一项产物的限制。
 
 参考 Jinwu 的专业 Agent 工具白名单、任务归属与审核发布机制，也参考 EvoScientist 的会话工作区和可重复评测。当前实现沿用项目已有 Agent、Tool Registry、SSE 和任务身份。 [Jinwu-agent](https://github.com/zby0407/Jinwu-agent) · [EvoScientist](https://github.com/EvoScientist/EvoScientist) · [Agent Skills 规范](https://agentskills.io/specification)

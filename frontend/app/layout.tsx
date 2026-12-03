@@ -4,8 +4,8 @@ import "./globals.css";
 import "./workbench.css";
 
 export const metadata: Metadata = {
-  title: "MicroSynDesign · 微群智设",
-  description: "模拟微生物群落设计与多智能体科研工作台",
+  title: "菌合万象 · MicroSynDesign",
+  description: "下一代益生菌与功能型微生物群落智能设计平台",
 };
 
 export default function Layout({ children }: Readonly<{ children: React.ReactNode }>) {

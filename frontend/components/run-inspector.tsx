@@ -23,8 +23,9 @@ function Summary({ data }: { data: Record<string, unknown> }) {
 function stamp(value: string) { return new Date(value).toLocaleTimeString("zh-CN", { hour12: false }); }
 function elapsed(ms: number) { return ms < 1000 ? Math.max(0, ms) + " ms" : (ms / 1000).toFixed(1) + " 秒"; }
 
-export function RunInspector({ task, runtime, agents, close, openArtifact }: {
+export function RunInspector({ task, runtime, agents, close, openArtifact, openWorkspace }: {
   task?: Task; runtime?: Runtime; agents: Agent[]; close: () => void; openArtifact: (kind: string) => void;
+  openWorkspace?: () => void;
 }) {
   const [time, setTime] = useState(Date.now);
   useEffect(() => {
@@ -47,6 +48,7 @@ export function RunInspector({ task, runtime, agents, close, openArtifact }: {
       {!task ? <p className="muted">发送研究需求后，这里会显示实际执行的步骤。</p> : <>
         <div className="task-meta"><Status value={task.task_status}/><span><Clock3 size={13}/> {duration === null ? "耗时未记录" : elapsed(duration)}</span></div>
         <p className="trace-caption">{timeLabel(task.created_at)} · {task.task_id.slice(0, 8)}</p>
+        {openWorkspace && <button className="text-button" onClick={openWorkspace}>打开任务工作区</button>}
         {task.intermediate_results.research && <p className="trace-caption">检索 · {task.intermediate_results.research.retrieval.retrieval}
           {task.intermediate_results.research.retrieval.retrieval_issue && " · " + task.intermediate_results.research.retrieval.retrieval_issue}</p>}
         <h3>执行阶段</h3>

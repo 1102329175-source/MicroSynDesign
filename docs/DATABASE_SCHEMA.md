@@ -1,12 +1,13 @@
 # 工作区数据库与恢复
 
-适用于第六阶段的 FastAPI 0.6.0。默认数据目录为项目根的 `workspace/`，可通过 `MICRO_WORKSPACE` 指定独立目录。`PRAGMA user_version` 当前业务库为 **2**，独立科学库为 **1**。本地运行产物、备份和凭证由 Git 忽略。
+适用于第七阶段的 FastAPI 0.7.0。默认数据目录为项目根的 `workspace/`，可通过 `MICRO_WORKSPACE` 指定独立目录。`PRAGMA user_version` 当前业务库为 **3**，独立科学库为 **2**。本地运行产物、备份和凭证由 Git 忽略。
 
 ## 关系图
 
 ```mermaid
 erDiagram
     PROJECTS ||--o{ SESSIONS : contains
+    PROJECTS ||--o{ PROJECT_DATASETS : owns
     SESSIONS ||--o{ MESSAGES : contains
     SESSIONS ||--o{ TASKS : owns
     TASKS o|--o{ MESSAGES : generates
@@ -39,6 +40,7 @@ erDiagram
 | artifacts | artifact_id，task_id，可空 run_id，kind，name，path，created_at | 正式发布的执行计划、文献、候选、互作、等权评分、方案、审核和报告。不同路径只发布实际产生的产物。缺少旧运行记录或复用历史输入时允许为空，通过任务的 source_task_id 回查来源 |
 | research_files | file_id，task_id，logical_path，version，sha256，media_type，source，content，可空 run_id | 同路径的不可变版本，业务库保存文件字节。文件来源与发布索引均可关联 AgentRun |
 | research_skills | name，version，data，enabled | 已导入文本清单和审阅后的启用状态 |
+| project_datasets | dataset_id，project_id，name，version，media_type，sha256，quality，content | 项目私有数据集、解析后的质量记录和原始文件。业务库中保持独立的身份与版本 |
 | strains、task_strains | strain_id，is_simulation，档案 JSON；连接表使用任务和档案联合主键 | 共享 SIM 编号，当前约束只接受 Simulation。JSON 保存来源、角色、分类、功能、接口和通路 |
 | literature、task_literature | paper_id，curated，文献 JSON；连接表使用任务和文献联合主键 | 有 DOI 时使用小写去空白的 DOI，否则使用原始 URL。一次登记可被多任务引用。任务中的摘要和证据快照保留检索时版本 |
 | communities 视图 | task_id，community_id，snapshot，scoring_snapshot，evidence_snapshot，created_at | 从已完成任务的 plans 读取成员、互作、分数等原始结果，查询时投影 |
@@ -54,6 +56,8 @@ erDiagram
 一次工具或节点事件与其运行投影同事务提交。任务、终态消息、产物登记、资源引用和 terminal 也在同一事务中提交。注入产物写入错误的测试验证这一组写入会整体回滚。前端用同一读事务内的 task、messages、runs、artifacts 和 cursor 恢复画面，以便后续续接 SSE。
 
 ## 历史迁移
+
+业务库 v2 升级 v3 时先备份到 `backups/before-v3-<编号>/`，再增加 `project_datasets`。科学库从 v1 加上 `data_acquisitions` 升至 v2，既有正式快照原字节和历史版本保留。新的领域、组装和多标识字段通过独立科学实体契约读写。 [科学数据契约](SCIENTIFIC_DATA_SOURCES.md)
 
 业务库 v1 升级 v2 时会先备份到 `backups/before-v2-<编号>/`。事务中保留已有产物 ID、目录和运行归属，重建产物索引以支持多个同类型文件，新增文件与 Skill 表。v0 先执行既有迁移再升级到 v2。科学库单独初始化和导入。
 

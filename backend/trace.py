@@ -37,6 +37,10 @@ def output_summary(result):
     if result.get("research_draft"):
         summary["skills"] = [result["research_draft"]["skill"]]
         summary["evidence_count"] = len(result["research_draft"]["records"])
+    if result.get("strain_draft"):
+        draft = result["strain_draft"]
+        summary["skills"] = draft["skills"]
+        summary["candidate_count"] = len(draft["candidates"])
     if result.get("research"):
         summary["skills"] = result["research"]["skills"][-1:]
         summary["review_revision"] = result["research"]["audit"]["revision"]
@@ -60,6 +64,10 @@ def tool_summary(result):
     if isinstance(result, LiteratureResult):
         return {"retrieval": result.retrieval, "evidence_ids": [paper_id(p) for p in result.papers]}
     if isinstance(result, list):
+        if result and isinstance(result[0], dict) and "acquisition_id" in result[0]:
+            return {"sources": [{"provider": item["provider"], "status": item["status"],
+                                 "http_status": item["http_status"], "issue": item["issue"],
+                                 "candidates": len(item["candidates"])} for item in result]}
         return {"count": len(result)}
     if isinstance(result, str):
         return {"characters": len(result)}

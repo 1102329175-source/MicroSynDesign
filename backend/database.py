@@ -11,7 +11,7 @@ from uuid import uuid4
 from backend.resources import index_results, seed_catalog
 from backend.schemas import ExecutionPlan, Task
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 DATABASES = ("microsyn.sqlite3", "checkpoints.sqlite3", "science.sqlite3")
 
 
@@ -62,7 +62,7 @@ def copy_workspace(source: Path, destination: Path, *, restore=False):
                         (reports / f"{task_id}.md").write_text(report, encoding="utf-8")
                 version = conn.execute("PRAGMA user_version").fetchone()[0]
                 file_tasks = (conn.execute("SELECT DISTINCT task_id FROM research_files").fetchall()
-                              if version == SCHEMA_VERSION else [])
+                              if version in {2, SCHEMA_VERSION} else [])
             if file_tasks:
                 from backend.research_files import ResearchFiles
                 from backend.store import Store
@@ -87,8 +87,24 @@ def migrate(conn, root):
     version = conn.execute("PRAGMA user_version").fetchone()[0]
     if version == SCHEMA_VERSION:
         return
-    if version not in {0, 1}:
+    if version not in {0, 1, 2}:
         raise ValueError(f"不支持该工作区的数据库版本 {version}")
+    if version == 2:
+        copy_workspace(root, root / "backups" / ("before-v3-" + uuid4().hex))
+    else:
+        migrate_v2(conn, root, version)
+    conn.execute("""CREATE TABLE project_datasets (
+        dataset_id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects,
+        name TEXT NOT NULL, version INTEGER NOT NULL, media_type TEXT NOT NULL, sha256 TEXT NOT NULL,
+        created_at TEXT NOT NULL, quality TEXT NOT NULL, content BLOB NOT NULL,
+        UNIQUE(project_id,name,version)
+    )""")
+    if conn.execute("PRAGMA foreign_key_check").fetchone():
+        raise ValueError("工作区外键检查失败")
+    conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+
+
+def migrate_v2(conn, root, version):
     if version == 1:
         copy_workspace(root, root / "backups" / ("before-v2-" + uuid4().hex))
     else:
@@ -115,7 +131,6 @@ def migrate(conn, root):
     )""")
     if conn.execute("PRAGMA foreign_key_check").fetchone():
         raise ValueError("工作区外键检查失败")
-    conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
 
 
 def migrate_v1(conn, root):

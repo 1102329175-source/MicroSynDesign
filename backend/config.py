@@ -49,6 +49,7 @@ class Settings:
             raise ValueError("LLM_TIMEOUT_SECONDS must be a positive finite number")
         online = value("MICRO_LITERATURE_ONLINE").lower()
         self.literature_online = self.mode == "model" if not online else online == "true"
+        self.science_online = value("MICRO_SCIENCE_ONLINE").lower() == "true"
 
     @property
     def mode(self):

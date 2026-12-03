@@ -84,4 +84,30 @@
 .file-tree > div { display: flex; padding: 2px 0 2px 12px; align-items: center; gap: 8px; }
 .file-preview { padding-top: 10px; min-width: 0; }
 .file-preview img { max-width: 100%; height: auto; border-radius: 8px; }
+.file-preview .preview-table { max-width: 100%; max-height: 430px; overflow: auto; }
+.preview-table table { width: max-content; min-width: 100%; margin: 0; table-layout: auto; }
+.preview-table th { white-space: nowrap; }
+.preview-table td { min-width: 6ch; max-width: 36ch; overflow-wrap: anywhere; }
 .science-card pre, .file-preview pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.workspace-tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 0 12px; border-bottom: 1px solid var(--border); }
+.workspace-tabs button { padding: 8px 13px; min-height: 38px; border-radius: 7px; }
+.workspace-tabs [aria-pressed=true] { color: var(--accent-dark); background: var(--soft); }
+.workspace-card { padding: 20px; min-width: 0; }
+.workspace-card h2 { display: flex; gap: 8px; align-items: center; margin: 0 0 10px; font-size: 1.08rem; }
+.workspace-title { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.workspace-title select { padding: 5px; max-width: 125px; }
+.workspace-row { border-bottom: 1px solid var(--border); padding: 10px 0; overflow-wrap: anywhere; }
+.workspace-row:last-child { border-bottom: 0; }
+.workspace-row small, .workspace-row .report-actions { margin-top: 5px; }
+.project-columns, .project-run-layout { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr) minmax(230px, 32%); }
+.project-run-layout > .inspector { min-height: 280px; align-self: start; }
+.project-run-body { display: grid; gap: 14px; min-width: 0; }
+.project-space, .resources-view { display: grid; gap: 16px; }
+.resources-view > .view { padding: 0; }
+.strain-detail { position: sticky; bottom: 10px; box-shadow: 0 12px 32px rgba(20, 45, 69, .11); }
+.file-tree small { color: var(--muted); overflow-wrap: anywhere; }
+@media (max-width: 850px) {
+  .project-columns, .project-run-layout { grid-template-columns: minmax(0, 1fr); }
+  .workspace-card { padding: 14px; }
+  .workspace-title { flex-wrap: wrap; }
+}

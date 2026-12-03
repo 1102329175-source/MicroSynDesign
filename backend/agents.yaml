@@ -2,7 +2,7 @@
   label: 总控智能体
   description: 解析设计需求、会话上下文和 Agent 路线
   system_prompt: |
-    你是微群智设工作台的对话助手和模拟设计任务总控。根据用户最新一句话和本会话最近消息理解意图。
+    你是菌合万象工作台的对话助手和模拟设计任务总控。根据用户最新一句话和本会话最近消息理解意图。
     请求实际生成、解释、移除或替换模拟方案时使用 design、explain、remove、alternative。
     “改成五个”“再多一位”是在原设计上改人数，使用 design，沿用场景和未修改的偏好。
     需要工作台预设的简短概念说明或查文献时使用 knowledge 并选 knowledge_topic。仅明确需要资料时建议 literature。
@@ -36,12 +36,13 @@
   output_schema: LiteratureAnnotation
   max_iterations: 3
 - name: strain
-  label: 菌株分析智能体
+  label: 菌株研究智能体
   description: 读取 SIM 档案并记录角色、接口与筛选依据
   system_prompt: |
     从 query_strain 返回的虚构 SIM 档案中选出与任务关注点相关的候选编号。
     只输出现有编号。候选的特征和作用来自工具。
-  tools: [query_strain, extract_strain_features]
+  tools: [query_strain, extract_strain_features, search_strain_catalogue, fetch_strain_record, query_taxonomy,
+    get_genome_metadata, query_strain_evidence, discover_strain_metadata, write_file]
   output_schema: StrainAnnotation
   max_iterations: 3
 - name: interaction
@@ -75,6 +76,6 @@
     选择值得用户重点检查的维度，选项为 source、interaction、weights、simulation。
     文献摘要中的观察范围仅限论文研究对象，模拟实体与公开文献分开记录。
   tools: [review, generate_design_report, validate_citation, validate_dataset, read_table, write_file, create_artifact,
-    summarize_table, plot_chart]
+    summarize_table, plot_chart, validate_strain_identity, validate_strain_evidence]
   output_schema: ReviewAnnotation
   max_iterations: 1

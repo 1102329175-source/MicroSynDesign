@@ -1,14 +1,16 @@
-# MicroSynDesign · 微群智设
+# 菌合万象 · MicroSynDesign
 
-面向科研流程和竞赛演示的本地 Web 原型。工作台可以用自然语言新建设计、调整成员数、解释历史方案、移除成员或比较替代方案。接入 DeepSeek 等模型后，也可以直接聊天、讨论问题或润色文字。完整设计并行检索文献与档案，经互作分析、规则评分和审核生成 Markdown。模拟实体、抽象接口、相对权重和规则分数均标为 **Simulation**。
+菌合万象是下一代益生菌与功能型微生物群落智能设计平台。统一科学目录通过独立数据集承载人类及动物益生菌、农业与植物、食品发酵、工业、环境与生态、合成群落等研究方向。当前支持公开菌株身份核验、文献调研、项目私有数据集与科研交付。原有 **Simulation** 路线可用自然语言生成、比较和复算虚构群落模拟方案。
 
 [完整技术文档](docs/TECHNICAL_DOCUMENTATION.md) · [工作台架构与验收](docs/PHASE_5_ARCHITECTURE.md) · [数据库 ER 图与迁移](docs/DATABASE_SCHEMA.md) · [开发路线图](docs/DEVELOPMENT_ROADMAP.md) · [文献证据与评分基准](docs/EVIDENCE_AND_SCORING_BENCHMARK.md)
 
-## 文献调研与科学数据
+## 菌株调查、文献调研与科学数据
+
+在工作台选择「菌株调查」，输入研究领域、公开菌株名称或保藏编号。任务输出身份、分类、出处、已登记组装与文献以及资料缺口。左栏「科学资源」浏览正式目录和 Simulation 档案，「项目空间」查看私有数据集、候选和任务交付。 [第七阶段架构](docs/PHASE_7_ARCHITECTURE.md) · [数据来源](docs/SCIENTIFIC_DATA_SOURCES.md) · [项目空间](docs/PROJECT_WORKSPACE.md)
 
 在科研对话工作台选择「文献调研」，提交合成微生物群落公开方法的研究请求。该路线核对固定文献集，输出研究对象、证据出处和适用范围，并生成证据 CSV、统计图、审核记录和报告。在线候选检索可用 `MICRO_LITERATURE_ONLINE=true` 启用。
 
-左栏「科学数据与数据集」提供已导入的 BacDive 分类和菌株身份、真实论文及结构化证据。任务的「科研文件」支持上传、预览、下载和打包。 [科学数据目录](docs/SCIENTIFIC_DATA_FOUNDATION.md) · [文件工作区](docs/RESEARCH_WORKSPACE.md) · [第六阶段架构及验收](docs/PHASE_6_ARCHITECTURE.md)
+「科学资源」内的「科学数据与数据集」提供来源与版本记录。任务的「科研文件」支持上传、预览、下载和打包。在线菌株候选查询可用 `MICRO_SCIENCE_ONLINE=true` 启用。 [科学数据与导入](docs/SCIENTIFIC_DATA_SOURCES.md) · [文件工作区](docs/RESEARCH_WORKSPACE.md)
 
 ## Windows 一键启动
 

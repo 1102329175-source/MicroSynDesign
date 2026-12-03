@@ -9,6 +9,9 @@ import re
 import stat
 from uuid import uuid4
 from zipfile import ZIP_DEFLATED, ZipFile
+from xml.etree import ElementTree
+
+from PIL import Image
 
 from backend.database import now
 
@@ -18,13 +21,14 @@ MAX_FILE = 2 * 1024 * 1024
 MAX_TASK_BYTES = 32 * 1024 * 1024
 MEDIA = {
     ".md": "text/markdown", ".txt": "text/plain", ".csv": "text/csv",
+    ".tsv": "text/tab-separated-values", ".py": "text/plain", ".r": "text/plain", ".sql": "text/plain",
     ".json": "application/json", ".pdf": "application/pdf", ".png": "image/png",
-    ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+    ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".svg": "image/svg+xml",
 }
 SIGNATURES = {".pdf": b"%PDF-", ".png": bytes.fromhex("89504e470d0a1a0a"),
               ".jpg": bytes.fromhex("ffd8ff"), ".jpeg": bytes.fromhex("ffd8ff")}
 IDENTITY = re.compile(r"[a-f0-9]{32}")
-SAFE_NAME = re.compile(r"[\w][\w .()-]{0,118}[\w)]\.[a-zA-Z]{2,5}|[\w]\.[a-zA-Z]{2,5}")
+SAFE_NAME = re.compile(r"[\w][\w .()-]{0,118}[\w)]\.[a-zA-Z]{1,5}|[\w]\.[a-zA-Z]{1,5}")
 COLUMNS = "file_id,task_id,run_id,logical_path,version,sha256,media_type,source,created_at,length(content) AS size"
 
 
@@ -51,6 +55,16 @@ def validate_content(path, content):
     if suffix in SIGNATURES:
         if not content.startswith(SIGNATURES[suffix]):
             raise FilePolicyError("文件内容与扩展名不一致")
+        if MEDIA[suffix].startswith("image/"):
+            try:
+                with Image.open(BytesIO(content), formats=["PNG" if suffix == ".png" else "JPEG"]) as source:
+                    if source.width * source.height > 15_000_000:
+                        raise ValueError("Image dimensions exceed preview budget")
+                    source.verify()
+            except (OSError, SyntaxError, ValueError, Image.DecompressionBombError) as error:
+                raise FilePolicyError("图片内容无效或超过尺寸限制") from error
+    elif suffix == ".svg":
+        safe_svg(content)
     else:
         try:
             value = content.decode("utf-8-sig")
@@ -63,8 +77,37 @@ def validate_content(path, content):
     return MEDIA[suffix]
 
 
-def csv_rows(content: bytes, limit=200):
-    reader = csv.reader(StringIO(content.decode("utf-8-sig"), newline=""), strict=True)
+SVG_NAMESPACE = "http://www.w3.org/2000/svg"
+SVG_TAGS = {"svg", "g", "path", "line", "polyline", "polygon", "rect", "circle", "ellipse", "text", "tspan", "title", "desc"}
+SVG_ATTRIBUTES = {"viewBox", "width", "height", "x", "y", "dx", "dy", "x1", "x2", "y1", "y2", "cx", "cy", "r", "rx",
+                  "ry", "d", "points", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-opacity",
+                  "stroke-dasharray", "fill", "fill-rule", "fill-opacity", "opacity", "transform", "font-size",
+                  "font-family", "font-weight", "text-anchor", "dominant-baseline", "preserveAspectRatio"}
+
+
+def safe_svg(content):
+    try:
+        text = content.decode("utf-8-sig")
+        text = re.sub(r"^\s*<\?xml[^?]*\?>", "", text, count=1)
+        if "<!" in text or "<?" in text:
+            raise ValueError("Unsupported SVG markup")
+        root = ElementTree.fromstring(text)
+        if root.tag != f"{{{SVG_NAMESPACE}}}svg":
+            raise ValueError("Invalid SVG namespace")
+        for index, element in enumerate(root.iter()):
+            if (index >= 1500 or element.tag.removeprefix(f"{{{SVG_NAMESPACE}}}") not in SVG_TAGS or
+                    not element.tag.startswith(f"{{{SVG_NAMESPACE}}}")):
+                raise ValueError("Unsupported SVG element")
+            for key, value in element.attrib.items():
+                if key not in SVG_ATTRIBUTES or len(value) > 8000 or re.search(r"url\s*\(|\\|[<>]", value, re.I):
+                    raise ValueError("Unsupported SVG attribute")
+        return ElementTree.tostring(root, encoding="utf-8")
+    except (ValueError, ElementTree.ParseError, RecursionError) as error:
+        raise FilePolicyError("SVG 需要使用受支持的静态图形元素和属性") from error
+
+
+def csv_rows(content: bytes, limit=200, delimiter=","):
+    reader = csv.reader(StringIO(content.decode("utf-8-sig"), newline=""), strict=True, delimiter=delimiter)
     rows = []
     try:
         for row in reader:

@@ -1,12 +1,14 @@
-# MicroSynDesign（微群智设）技术文档
+# 菌合万象（MicroSynDesign）技术文档
 
-- **适用版本** 第六阶段开发版，FastAPI 应用版本 0.6.0，业务数据库版本 2，独立科学数据库版本 1
+- **适用版本** 第七阶段开发版，FastAPI 应用版本 0.7.0，业务数据库版本 3，独立科学数据库版本 2
 - **核对日期** 2026 年 12 月 2 日
 - **维护范围** 本地工作台、Agent 调度、SIM 计算、证据审核与任务记录
 
 本指南面向开发人员、数学与生命科学方向的科研人员、项目交接成员及技术答辩人员。章节中的 **Implemented** 表示代码已接入，**Partial** 表示实现范围或外部联调有明确限制，**Planned** 表示后续工作。
 
 ## 第一章 项目概述
+
+菌合万象面向益生菌与功能型微生物群落研究。第七阶段通过领域数据集支持资料的研究语境管理，统一呈现真实来源和项目文件。现实菌株身份调研、真实方法文献调研与 Simulation 各有明确入口。 [第七阶段实现与验收](PHASE_7_ARCHITECTURE.md)
 
 项目英文名称为 **MicroSynDesign**。它是用于功能型微生物群落理论设计、科研流程展示和竞赛技术答辩的 AI4S 软件原型。用户可以提出一个模拟设计目标，查看 Agent 工具记录和可追溯报告，也可以解释已有方案、比较指定成员的移除效果、搜索替代模拟组合或询问概念。
 
@@ -474,6 +476,9 @@ uv run --locked python scripts/demo.py --live
 
 ## 第十七章 当前已知限制
 
+- **Implemented** 真实菌株身份调查、跨领域数据集契约和项目私有数据入口。第七阶段目录含 20 条真实身份，4 件科研交付来自标准任务文件系统。 [Strain Agent](STRAIN_AGENT_SPECIFICATION.md) · [项目空间](PROJECT_WORKSPACE.md)
+- **Partial** NCBI 当前读取分类及有限组装元数据，Europe PMC 候选依赖网络。逐篇全文审核、不同领域表型语料和多实体证据整合仍逐步扩展。 [科学数据来源](SCIENTIFIC_DATA_SOURCES.md)
+
 - **Implemented** 科学库保存经核对的 4 条分类身份、4 条菌株身份、4 条文献和 5 条证据。任务工作区提供版本化文件、工具来源和 ZIP 导出。 [科学目录](SCIENTIFIC_DATA_FOUNDATION.md) · [文件工作区](RESEARCH_WORKSPACE.md)
 - **Partial** 文献调研支持固定公开方法语料、可选在线候选检索和确定性审核。技能管理支持清单导入和启停，两个内置 Skill 在研究任务内登记实际使用记录。 [第六阶段架构与验收](PHASE_6_ARCHITECTURE.md)
 - **Implemented** 设计使用 10 条虚构 SIM 档案和抽象接口。内置 4 条真实论文书目作为方法背景。工具实际执行并保存结果，SIM 规则分用于同一设定下的方案比较。
@@ -539,6 +544,7 @@ def predict_community_function(
 | 第五阶段 `c4519d4`，FastAPI 0.5.0 | 业务库 v1、项目与消息、独立运行尝试、检查点恢复与科研对话工作台 |
 | 对话与人数调整，业务库 v1 | 增加开放对话、库存校验、较大组合权重搜索与旧澄清恢复。长提示词实测见第十六章 |
 | 第六阶段，FastAPI 0.6.0，业务库 v2 | 独立科学库、任务文件、扩展研究工具、证据审核与固定语料评测。 [架构与运行记录](PHASE_6_ARCHITECTURE.md) |
+| 第七阶段，FastAPI 0.7.0，业务库 v3 | 真实菌株身份调查、多领域数据与来源、项目私有数据集、科研资源与交付区。 [架构与运行记录](PHASE_7_ARCHITECTURE.md) |
 
 重要选择为保持现有 HTTPX 和 LangGraph 技术栈，使用 Pydantic 限定模型建议，由 Python 持有真正的调度、科学计算和文献边界。历史跟踪使用 SQLite Task JSON 和 Checkpointer。报告保存配置快照。尚待完善的工作和验收依据记录在路线图。 [开发路线图](DEVELOPMENT_ROADMAP.md) · [修改前架构审查](PHASE_3_ARCHITECTURE_REVIEW.md)
 

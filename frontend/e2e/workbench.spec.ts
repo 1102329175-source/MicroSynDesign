@@ -134,7 +134,8 @@ test("窄屏导航和服务错误后的重新连接", async ({ page }) => {
   await page.getByRole("button", {name:"重新连接"}).click();
   await expect(serviceAlert).toHaveCount(0);
   await page.getByRole("button", {name:"打开导航"}).click();
-  await page.getByRole("button", {name:"菌株知识库"}).click();
+  await page.getByRole("button", {name:"科学资源", exact:true}).click();
+  await page.getByRole("button", {name:"模拟菌株", exact:true}).click();
   await expect(page.getByRole("heading",{name:"菌株知识库"})).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });

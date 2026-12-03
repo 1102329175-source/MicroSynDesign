@@ -32,20 +32,52 @@ BUILTINS = {
     },
 }
 
+STRAIN_SKILLS = {
+    "strain-data-discovery": {
+        "description": "按已审核身份和领域发现来源记录。",
+        "instructions": "输入领域及可选名称。输出目录命中和有来源的在线候选。",
+        "tools": ["search_strain_catalogue", "discover_strain_metadata"],
+        "references": ["https://api.bacdive.dsmz.de/"],
+    },
+    "strain-identity-verification": {
+        "description": "核对菌株标识、分类关系与来源。",
+        "instructions": "输入精确记录、版本。输出可回查的身份核验状态和缺失字段。",
+        "tools": ["validate_strain_identity", "validate_strain_evidence"],
+        "references": ["https://www.ncbi.nlm.nih.gov/datasets/taxonomy/"],
+    },
+    "phenotype-evidence-review": {
+        "description": "核对表型观察对象及证据出处。",
+        "instructions": "输入正式身份。输出逐项证据及适用范围。",
+        "tools": ["query_strain_evidence"],
+    },
+    "genome-metadata-review": {
+        "description": "检查已登记的组装元数据。",
+        "instructions": "输入正式身份。输出已核对的组装档案和对应菌株。",
+        "tools": ["get_genome_metadata"],
+        "references": ["https://www.ncbi.nlm.nih.gov/datasets/docs/v2/reference-docs/data-reports/genome-assembly/"],
+    },
+    "microbial-function-evidence": {
+        "description": "区分已报道观察及推断。",
+        "instructions": "输入证据和研究语境。输出出处、观察对象、条件及限制。",
+        "tools": ["query_strain_evidence"],
+    },
+}
+
 
 def builtin(name):
-    return {"name": name, "version": "1.0", "source": "builtin", "enabled": True, **BUILTINS[name]}
+    return {"name": name, "version": "1.0", "source": "builtin", "enabled": True, **(BUILTINS | STRAIN_SKILLS)[name]}
 
 
 class Skills:
     def __init__(self, store):
         self.store = store
 
-    def list(self):
+    def list(self, *, all_builtins=False):
         with self.store.connect() as conn:
             imported = [{**json.loads(row["data"]), "enabled": bool(row["enabled"])}
                         for row in conn.execute("SELECT data,enabled FROM research_skills ORDER BY name,version")]
-        return [*(builtin(name) for name in BUILTINS), *imported]
+        builtins = (BUILTINS | STRAIN_SKILLS) if all_builtins else BUILTINS
+        return [*(builtin(name) for name in builtins), *imported]
 
     def ingest(self, content):
         if len(content.encode()) > 16000:
@@ -61,7 +93,7 @@ class Skills:
             manifest = SkillManifest.model_validate(yaml.safe_load("\n".join(lines[1:end])))
         except yaml.YAMLError as error:
             raise ValueError("SKILL.md front matter 无效") from error
-        if manifest.name in BUILTINS:
+        if manifest.name in BUILTINS or manifest.name in STRAIN_SKILLS:
             raise ValueError("名称已被内置 Skill 使用")
         digest = sha256(content.encode()).hexdigest()
         version = manifest.metadata.get("version", digest[:12])

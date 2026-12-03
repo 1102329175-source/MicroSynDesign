@@ -11,10 +11,10 @@ from backend.agents.registry import AGENTS
 from backend.agents.runner import AgentRun
 from backend.config import Settings
 from backend.llm.client import LLMClient
-from backend import research_workflow
+from backend import research_workflow, strain_workflow
 from backend.schemas import (
     AgentKey, Candidate, Community, DesignRequest, ExecutionPlan, Intent, Interaction,
-    LiteratureResult, RemovalComparison, ReviewResult, Scores, Strain,
+    LiteratureResult, RemovalComparison, ResearchDomain, ReviewResult, Scores, Strain,
 )
 from backend.simulation import SimulationConfig, get_simulation_profile, historical_profile
 from backend.tools.computation import RELATIONS, SCENARIOS, analyze_metabolic_interaction, preference_sensitivity, weight_grid
@@ -63,6 +63,9 @@ class DesignState(TypedDict, total=False):
     reply: str
     report: str
     research_mode: bool
+    strain_research: bool
+    research_domain: ResearchDomain | None
+    strain_draft: dict
     research_plan: dict
     research_draft: dict
     research: dict
@@ -329,8 +332,20 @@ def build_graph(settings: Settings, checkpointer, client: LLMClient | None = Non
     graph.add_node("research_plan", traced("master", research_workflow.plan, settings, None, config, research_context))
     graph.add_node("research_literature", traced("literature", research_workflow.literature, settings, None, config, research_context))
     graph.add_node("research_review", traced("review", research_workflow.review, settings, None, config, research_context))
-    graph.add_conditional_edges(START, lambda state: "research_plan" if state.get("research_mode") else "master",
-                                {"research_plan": "research_plan", "master": "master"})
+    for node, key, step in (("strain_plan", "master", strain_workflow.plan),
+                            ("strain_lookup", "strain", strain_workflow.strain),
+                            ("strain_review", "review", strain_workflow.review)):
+        graph.add_node(node, traced(key, step, settings, None, config, research_context))
+
+    def entry(state):
+        if state.get("strain_research"):
+            return "strain_plan"
+        return "research_plan" if state.get("research_mode") else "master"
+
+    graph.add_conditional_edges(START, entry, {node: node for node in ("strain_plan", "research_plan", "master")})
+    graph.add_edge("strain_plan", "strain_lookup")
+    graph.add_edge("strain_lookup", "strain_review")
+    graph.add_edge("strain_review", END)
     graph.add_edge("research_plan", "research_literature")
     graph.add_edge("research_literature", "research_review")
     graph.add_edge("research_review", END)

@@ -1,4 +1,15 @@
 METHODS = {
+    "strain-identity-audit": {
+        "method_id": "strain-identity-audit", "version": "1.0", "tool": "validate_strain_identity",
+        "theory": "Concordance of deposited strain identity, taxonomy and referenced source records.",
+        "references": ["https://bacdive.dsmz.de/help/strain_detail_view.htm",
+                       "https://www.ncbi.nlm.nih.gov/datasets/taxonomy/"],
+        "inputs": "Versioned strain identity, taxonomy link and source metadata.",
+        "assumptions": "A linked species describes taxonomy. Evidence applicability requires a strain-level link.",
+        "limitations": "The audit covers identity and traceability.",
+        "validation": "Reviewed plant-research identity benchmark.",
+        "metrics": ["Identity cross-reference count", "missing records", "evidence attribution agreement"],
+    },
     "frequency-counts": {
         "method_id": "frequency-counts", "version": "1.0", "tool": "summarize_table",
         "theory": "Empirical counts of categorical observations. Each eligible row contributes one count.",

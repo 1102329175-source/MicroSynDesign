@@ -1,0 +1,383 @@
+{
+  "dataset_id": "plant-research-strain-identities",
+  "version": "2026-12-03",
+  "title": "农业与植物研究菌株身份样本",
+  "acquired_on": "2026-12-03",
+  "source": {
+    "source_id": "bacdive",
+    "name": "BacDive / DSMZ 身份记录",
+    "url": "https://bacdive.dsmz.de/",
+    "terms_url": "https://bacdive.dsmz.de/about",
+    "licence": "CC BY 4.0",
+    "scope": "BacDive strain identities. Individual NCBI metadata and paper links retain source-specific terms."
+  },
+  "transformation": "从经选择的官方 v2 响应提取身份与来源编号。DSM 10 与 CCUG 3357 的附加保藏号对照公开记录。组装档案按 168 菌株名称交叉核对。该领域标签表示资料库使用语境。",
+  "domains": [
+    "agriculture"
+  ],
+  "acquisition_sha256": [
+    "5020320aef957b40945ffe722f161d09bf6662deae42a17427c420e68f1304fc",
+    "bc0b0e6d692218ef0ebe8231c381f1ca8744588b145a8170b19c1afa1d57c4a2",
+    "6ec67a867bbe702e12b01b60aff120f0c3247f51ac1213e5abac317b984c790d",
+    "1ec8f23bb178dc907752dd5751e89f8332b42393025d45d1e41fb5c8d0888531",
+    "d7c56bf09c259ea04c3a751c2663f89915ca1776dd892a195cd200c04f6eac31",
+    "b6d7374eae2fe307b87156d7eed1acb982bdad61067da87005502a524b71cac2",
+    "e84ba4814e8f5a2805112cab422e0ce175cd8db3d20ef76e78568ff01beebae8"
+  ],
+  "records": [
+    {
+      "entity": "taxonomy",
+      "record_id": "ncbi-353",
+      "name": "Azotobacter chroococcum",
+      "rank": "species",
+      "url": "https://www.ncbi.nlm.nih.gov/Taxonomy/Browser/wwwtax.cgi?id=353",
+      "ncbi_tax_id": 353,
+      "synonyms": []
+    },
+    {
+      "entity": "taxonomy",
+      "record_id": "ncbi-384",
+      "name": "Rhizobium leguminosarum",
+      "rank": "species",
+      "url": "https://www.ncbi.nlm.nih.gov/Taxonomy/Browser/wwwtax.cgi?id=384",
+      "ncbi_tax_id": 384,
+      "synonyms": []
+    },
+    {
+      "entity": "taxonomy",
+      "record_id": "ncbi-1423",
+      "name": "Bacillus subtilis",
+      "rank": "species",
+      "url": "https://www.ncbi.nlm.nih.gov/Taxonomy/Browser/wwwtax.cgi?id=1423",
+      "ncbi_tax_id": 1423,
+      "synonyms": []
+    },
+    {
+      "entity": "strain_records",
+      "record_id": "bacdive-1003",
+      "name": "Bacillus subtilis",
+      "accession": "DSM 23778",
+      "identifiers": [
+        {
+          "system": "bacdive",
+          "value": "1003"
+        }
+      ],
+      "designation": "strain 168",
+      "taxonomy_id": "ncbi-1423",
+      "url": "https://bacdive.dsmz.de/strain/1003",
+      "source_version": "10.13145/bacdive1003.20260601.11",
+      "source_record_id": "1003",
+      "verification": "source_record"
+    },
+    {
+      "entity": "strain_records",
+      "record_id": "bacdive-1172",
+      "name": "Bacillus subtilis",
+      "accession": "DSM 10",
+      "equivalent_accession": "ATCC 6051",
+      "identifiers": [
+        {
+          "system": "bacdive",
+          "value": "1172"
+        }
+      ],
+      "designation": "Marburg",
+      "taxonomy_id": "ncbi-1423",
+      "url": "https://bacdive.dsmz.de/strain/1172",
+      "source_version": "Public BacDive identity checked 2026-12-03",
+      "source_record_id": "1172",
+      "verification": "source_record"
+    },
+    {
+      "entity": "strain_records",
+      "record_id": "bacdive-12728",
+      "name": "Azotobacter chroococcum",
+      "accession": "DSM 281",
+      "identifiers": [
+        {
+          "system": "bacdive",
+          "value": "12728"
+        }
+      ],
+      "designation": "19 a",
+      "taxonomy_id": "ncbi-353",
+      "url": "https://bacdive.dsmz.de/strain/12728",
+      "source_version": "10.13145/bacdive12728.20260601.11",
+      "source_record_id": "12728",
+      "verification": "source_record"
+    },
+    {
+      "entity": "strain_records",
+      "record_id": "bacdive-12729",
+      "name": "Azotobacter chroococcum",
+      "accession": "DSM 328",
+      "identifiers": [
+        {
+          "system": "bacdive",
+          "value": "12729"
+        }
+      ],
+      "designation": "20 a 1",
+      "taxonomy_id": "ncbi-353",
+      "url": "https://bacdive.dsmz.de/strain/12729",
+      "source_version": "10.13145/bacdive12729.20260601.11",
+      "source_record_id": "12729",
+      "verification": "source_record"
+    },
+    {
+      "entity": "strain_records",
+      "record_id": "bacdive-12730",
+      "name": "Azotobacter chroococcum",
+      "accession": "DSM 368",
+      "identifiers": [
+        {
+          "system": "bacdive",
+          "value": "12730"
+        }
+      ],
+      "designation": "3 R",
+      "taxonomy_id": "ncbi-353",
+      "url": "https://bacdive.dsmz.de/strain/12730",
+      "source_version": "10.13145/bacdive12730.20260601.11",
+      "source_record_id": "12730",
+      "verification": "source_record"
+    },
+    {
+      "entity": "strain_records",
+      "record_id": "bacdive-12731",
+      "name": "Azotobacter chroococcum",
+      "accession": "DSM 369",
+      "identifiers": [
+        {
+          "system": "bacdive",
+          "value": "12731"
+        }
+      ],
+      "taxonomy_id": "ncbi-353",
+      "url": "https://bacdive.dsmz.de/strain/12731",
+      "source_version": "10.13145/bacdive12731.20260601.11",
+      "source_record_id": "12731",
+      "verification": "source_record"
+    },
+    {
+      "entity": "strain_records",
+      "record_id": "bacdive-12732",
+      "name": "Azotobacter chroococcum",
+      "accession": "DSM 374",
+      "identifiers": [
+        {
+          "system": "bacdive",
+          "value": "12732"
+        }
+      ],
+      "designation": "J 4",
+      "taxonomy_id": "ncbi-353",
+      "url": "https://bacdive.dsmz.de/strain/12732",
+      "source_version": "10.13145/bacdive12732.20260601.11",
+      "source_record_id": "12732",
+      "verification": "source_record"
+    },
+    {
+      "entity": "strain_records",
+      "record_id": "bacdive-12733",
+      "name": "Azotobacter chroococcum",
+      "accession": "DSM 379",
+      "identifiers": [
+        {
+          "system": "bacdive",
+          "value": "12733"
+        }
+      ],
+      "designation": "S18",
+      "taxonomy_id": "ncbi-353",
+      "url": "https://bacdive.dsmz.de/strain/12733",
+      "source_version": "10.13145/bacdive12733.20260601.11",
+      "source_record_id": "12733",
+      "verification": "source_record"
+    },
+    {
+      "entity": "strain_records",
+      "record_id": "bacdive-12734",
+      "name": "Azotobacter chroococcum",
+      "accession": "DSM 393",
+      "identifiers": [
+        {
+          "system": "bacdive",
+          "value": "12734"
+        }
+      ],
+      "designation": "35",
+      "taxonomy_id": "ncbi-353",
+      "url": "https://bacdive.dsmz.de/strain/12734",
+      "source_version": "10.13145/bacdive12734.20260601.11",
+      "source_record_id": "12734",
+      "verification": "source_record"
+    },
+    {
+      "entity": "strain_records",
+      "record_id": "bacdive-12735",
+      "name": "Azotobacter chroococcum",
+      "accession": "DSM 398",
+      "identifiers": [
+        {
+          "system": "bacdive",
+          "value": "12735"
+        }
+      ],
+      "designation": "45",
+      "taxonomy_id": "ncbi-353",
+      "url": "https://bacdive.dsmz.de/strain/12735",
+      "source_version": "10.13145/bacdive12735.20260601.11",
+      "source_record_id": "12735",
+      "verification": "source_record"
+    },
+    {
+      "entity": "strain_records",
+      "record_id": "bacdive-12736",
+      "name": "Azotobacter chroococcum",
+      "accession": "DSM 2286",
+      "identifiers": [
+        {
+          "system": "bacdive",
+          "value": "12736"
+        }
+      ],
+      "designation": "43",
+      "taxonomy_id": "ncbi-353",
+      "url": "https://bacdive.dsmz.de/strain/12736",
+      "source_version": "10.13145/bacdive12736.20260601.11",
+      "source_record_id": "12736",
+      "verification": "source_record"
+    },
+    {
+      "entity": "strain_records",
+      "record_id": "bacdive-13588",
+      "name": "Rhizobium leguminosarum",
+      "accession": "DSM 1980",
+      "identifiers": [
+        {
+          "system": "bacdive",
+          "value": "13588"
+        }
+      ],
+      "taxonomy_id": "ncbi-384",
+      "url": "https://bacdive.dsmz.de/strain/13588",
+      "source_version": "10.13145/bacdive13588.20260601.11",
+      "source_record_id": "13588",
+      "verification": "source_record"
+    },
+    {
+      "entity": "strain_records",
+      "record_id": "bacdive-13600",
+      "name": "Rhizobium leguminosarum",
+      "accession": "DSM 30138",
+      "identifiers": [
+        {
+          "system": "bacdive",
+          "value": "13600"
+        }
+      ],
+      "designation": "3D1k5",
+      "taxonomy_id": "ncbi-384",
+      "url": "https://bacdive.dsmz.de/strain/13600",
+      "source_version": "10.13145/bacdive13600.20260601.11",
+      "source_record_id": "13600",
+      "verification": "source_record"
+    },
+    {
+      "entity": "strain_records",
+      "record_id": "bacdive-141590",
+      "name": "Azotobacter chroococcum",
+      "accession": "CCUG 3357",
+      "equivalent_accession": "ATCC 9570",
+      "identifiers": [
+        {
+          "system": "bacdive",
+          "value": "141590"
+        }
+      ],
+      "taxonomy_id": "ncbi-353",
+      "url": "https://bacdive.dsmz.de/strain/141590",
+      "source_version": "10.13145/bacdive141590.20251217.10",
+      "source_record_id": "141590",
+      "verification": "source_record"
+    },
+    {
+      "entity": "strain_records",
+      "record_id": "bacdive-962",
+      "name": "Bacillus subtilis",
+      "accession": "DSM 1088",
+      "identifiers": [
+        {
+          "system": "bacdive",
+          "value": "962"
+        }
+      ],
+      "taxonomy_id": "ncbi-1423",
+      "url": "https://bacdive.dsmz.de/strain/962",
+      "source_version": "10.13145/bacdive962.20260601.11",
+      "source_record_id": "962",
+      "verification": "source_record"
+    },
+    {
+      "entity": "strain_records",
+      "record_id": "bacdive-972",
+      "name": "Bacillus subtilis",
+      "accession": "DSM 4451",
+      "identifiers": [
+        {
+          "system": "bacdive",
+          "value": "972"
+        }
+      ],
+      "taxonomy_id": "ncbi-1423",
+      "url": "https://bacdive.dsmz.de/strain/972",
+      "source_version": "10.13145/bacdive972.20260601.11",
+      "source_record_id": "972",
+      "verification": "source_record"
+    },
+    {
+      "entity": "genome_assemblies",
+      "record_id": "ncbi-assembly-000009045.1",
+      "strain_id": "bacdive-1003",
+      "name": "Bacillus subtilis subsp. subtilis str. 168",
+      "accession": "GCF_000009045.1",
+      "organism_tax_id": 224308,
+      "assembly_level": "Complete Genome",
+      "source_version": "GCF_000009045.1",
+      "record_source": {
+        "source_id": "ncbi-datasets",
+        "name": "NCBI Datasets",
+        "url": "https://www.ncbi.nlm.nih.gov/datasets/",
+        "terms_url": "https://www.ncbi.nlm.nih.gov/home/about/policies/",
+        "licence": "NCBI public metadata; source-specific terms apply",
+        "scope": "Public accession, organism, assembly level and identity metadata"
+      },
+      "url": "https://www.ncbi.nlm.nih.gov/datasets/genome/GCF_000009045.1/"
+    },
+    {
+      "entity": "publications",
+      "record_id": "pmid-9384377",
+      "name": "The complete genome sequence of the Gram-positive bacterium Bacillus subtilis",
+      "doi": "10.1038/36786",
+      "pmid": "9384377",
+      "year": 1997,
+      "journal": "Nature",
+      "url": "https://doi.org/10.1038/36786"
+    },
+    {
+      "entity": "evidence_claims",
+      "record_id": "identity-9384377",
+      "name": "论文中的研究菌株为 B. subtilis 168",
+      "publication_id": "pmid-9384377",
+      "strain_id": "bacdive-1003",
+      "study_object": "Bacillus subtilis 168",
+      "scope": "与组装来源的菌株身份记录相互核对",
+      "locator": "Published article, study organism",
+      "verification": "full_text",
+      "url": "https://www.nature.com/articles/36786",
+      "evidence_level": "bibliographic"
+    }
+  ]
+}

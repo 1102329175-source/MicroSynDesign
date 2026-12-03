@@ -4,6 +4,7 @@ from urllib.parse import urlparse
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
 Scenario = Literal["soil", "water", "general"]
+ResearchDomain = Literal["probiotics", "agriculture", "food_fermentation", "environment", "industry", "synthetic_communities"]
 Action = Literal["design", "explain", "remove", "alternative", "knowledge", "chat"]
 Relation = Literal["exchange", "complement", "competition", "antagonism", "unknown"]
 TaskStatus = Literal["running", "completed", "cancelled", "failed", "clarification"]
@@ -51,7 +52,7 @@ class DesignRequest(StructuredOutput):
 
 
 class ExecutionPlan(StructuredOutput):
-    route: Literal["design", "explain", "remove", "alternative", "knowledge", "chat", "clarification", "research"]
+    route: Literal["design", "explain", "remove", "alternative", "knowledge", "chat", "clarification", "research", "strain_research"]
     agents: list[AgentKey]
     evidence: Literal["search", "reuse", "none"]
 
@@ -67,10 +68,10 @@ class ExecutionPlan(StructuredOutput):
             expected = []
             if self.evidence != "none":
                 raise ValueError("This route has no research tools")
-        elif self.route == "research":
+        elif self.route in {"research", "strain_research"}:
             if self.evidence != "search":
                 raise ValueError("Research requires a recorded evidence search")
-            expected = ["literature", "review"]
+            expected = ["strain" if self.route == "strain_research" else "literature", "review"]
         elif self.route == "knowledge":
             if self.evidence == "reuse":
                 raise ValueError("Knowledge cannot inherit design evidence")
@@ -270,7 +271,8 @@ class TaskInput(BaseModel):
     user_requirement: str = Field(min_length=1, max_length=2400)
     source_task_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
     focus_community_id: str | None = Field(default=None, max_length=256)
-    task_kind: Literal["standard", "literature_review"] = "standard"
+    task_kind: Literal["standard", "literature_review", "strain_research"] = "standard"
+    research_domain: ResearchDomain | None = None
 
     @field_validator("user_requirement")
     @classmethod

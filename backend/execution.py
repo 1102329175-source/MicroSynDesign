@@ -16,8 +16,11 @@ logger = logging.getLogger(__name__)
 
 def graph_input(task, request, previous, pending):
     inputs: DesignState = {"task_id": task.task_id, "requirement": request.user_requirement}
-    if request.task_kind == "literature_review":
+    if request.task_kind in {"literature_review", "strain_research"}:
         inputs["research_mode"] = True
+        if request.task_kind == "strain_research":
+            inputs["strain_research"] = True
+            inputs["research_domain"] = request.research_domain
         return inputs
     focus_id = request.focus_community_id
     if pending:

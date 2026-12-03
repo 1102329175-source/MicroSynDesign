@@ -7,7 +7,7 @@ from backend.schemas import (
     BaselineResult, Interaction, LiteratureResult, OptimizationResult, RemovalComparison, ReviewResult,
     SearchKeyword, Strain, StructuredOutput,
 )
-from backend.tools import research
+from backend.tools import research, strain_research
 from backend.tools.computation import (
     SimulationOptimizer, analyze_metabolic_interaction, compare_removal, evaluate_baseline, optimize_community,
 )
@@ -150,3 +150,21 @@ TOOLS.update({
     "summarize_table": scoped("统计 CSV 指定列的频数", research.summarize, research.SummaryArgs, research.SummaryResult),
     "plot_chart": scoped("以实际 CSV 频数生成 PNG 柱状图", research.plot, research.ChartArgs, research.FileResult),
 })
+
+for name, description, function, arguments, output, timeout in (
+    ("search_strain_catalogue", "按领域和标识查询已核验的菌株档案", strain_research.search_catalogue,
+     strain_research.StrainSearch, list[dict], 8),
+    ("fetch_strain_record", "查看指定版本菌株的来源和关联资料", strain_research.detail, strain_research.RecordRef, dict, 8),
+    ("query_taxonomy", "读取独立的 Taxonomy 记录", strain_research.query_taxonomy, strain_research.RecordRef, dict, 8),
+    ("get_genome_metadata", "读取已核验的组装档案元数据", strain_research.genome_metadata,
+     strain_research.RecordRef, list[dict], 8),
+    ("query_strain_evidence", "读取明确关联到该菌株的文献和证据", strain_research.query_evidence,
+     strain_research.RecordRef, dict, 8),
+    ("validate_strain_identity", "核对菌株分类关联及来源", strain_research.validate_identity,
+     strain_research.RecordRef, strain_research.EvidenceReview, 8),
+    ("validate_strain_evidence", "核对证据的菌株与文献归属", strain_research.validate_evidence,
+     strain_research.RecordRef, strain_research.EvidenceReview, 8),
+    ("discover_strain_metadata", "为已登记身份查询官方候选资料", strain_research.acquire_public_identity,
+     strain_research.RecordRef, list[dict], 32),
+):
+    TOOLS[name] = replace(scoped(description, function, arguments, output, timeout=timeout), scope="strain_research")

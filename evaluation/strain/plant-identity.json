@@ -1,0 +1,15 @@
+{
+  "benchmark_id": "plant-research-identity",
+  "version": "1.0",
+  "prompt": "请围绕土壤养分转化和植物生长促进需求，检索适合进一步研究的微生物菌株，整理其分类信息、保藏编号、基因组、功能、相关论文和证据来源，并筛选候选菌株。",
+  "route": "strain_research",
+  "domain": "agriculture",
+  "dataset_id": "plant-research-strain-identities",
+  "dataset_version": "2026-12-03",
+  "expected_identities": 16,
+  "expected_assembly_records": 1,
+  "expected_strain_publications": 1,
+  "expected_files": ["candidates.csv", "candidates.json", "evidence.csv", "strain-screening-report.md"],
+  "evidence_scope": "Research identity and provenance metadata",
+  "trainable": false
+}

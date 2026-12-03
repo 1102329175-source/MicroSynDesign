@@ -10,14 +10,16 @@ import { RunInspector } from "./run-inspector";
 interface Props {
   session?: SessionDetail; agents: Agent[]; active?: Task; running?: string; live?: Runtime;
   busy: boolean; error: string; streamIssue: string; loading: boolean; retry: () => void;
-  draft: string; changeDraft: (text: string) => void; onSubmit: (note: boolean, research: boolean) => void; onCancel: () => void;
+  draft: string; changeDraft: (text: string) => void; onSubmit: (note: boolean, research: ResearchMode) => void; onCancel: () => void;
+  onProjectTask: (taskId: string) => void;
   onSelect: (task: Task) => void; plan?: Community; setPlan: (id: string) => void; onMember: (id: string) => void;
 }
+type ResearchMode = "standard" | "literature_review" | "strain_research";
 export function Design(props: Props) {
   const [showInspector, setShowInspector] = useState(true);
   const [tab, setTab] = useState<ResultTab>("plans");
   const [note, setNote] = useState(false);
-  const [research, setResearch] = useState(false);
+  const [research, setResearch] = useState<ResearchMode>("standard");
   const results = useRef<HTMLDivElement>(null);
   const history = useRuntime(props.active && props.active.task_id !== props.running ? props.active.task_id : undefined, false);
   const runtime = props.active?.task_id === props.live?.task.task_id ? props.live : history.runtime;
@@ -46,7 +48,7 @@ export function Design(props: Props) {
         {!messages.length ? <div className="chat-welcome"><div className="welcome-icon"><FlaskConical size={28}/></div>
           <h2>{props.loading ? "正在读取会话…" : "今天想研究什么群落？"}</h2>
           {!props.loading && <><p>可以描述模拟设计、修改已有方案，也可以直接提问。</p>
-            <div className="examples">{examples.map(example => <button key={example} onClick={() => { setNote(false); setResearch(false); props.changeDraft(example); }}>{example}</button>)}</div></>}
+            <div className="examples">{examples.map(example => <button key={example} onClick={() => { setNote(false); setResearch("standard"); props.changeDraft(example); }}>{example}</button>)}</div></>}
         </div> : messages.map(message => {
           const task = tasks.find(t => t.task_id === message.task_id);
           if (message.role === "user") return <article className="turn bubble-user" key={message.message_id} data-role="user">
@@ -54,7 +56,7 @@ export function Design(props: Props) {
               <div>{message.content}</div></div><div className="avatar user"><UserRound size={16}/></div></article>;
           return <article className="turn bubble-agent" key={message.message_id} data-role="assistant">
             <div className="avatar agent"><Bot size={18}/></div><div className="assistant-content">
-            <div className="response-title"><strong>微群智设</strong>{task && <Status value={task.task_status}/>}</div>
+            <div className="response-title"><strong>菌合万象</strong>{task && <Status value={task.task_status}/>}</div>
             {message.content && <Markdown>{message.content}</Markdown>}
             {task?.task_status === "running" && !message.content && <p className="agent-progress"><LoaderCircle className="spin" size={15}/>
               {props.live?.runs.filter(r => r.status === "running").map(r => r.detail).join(" · ") || "工作流正在执行…"}</p>}
@@ -74,25 +76,29 @@ export function Design(props: Props) {
         {props.active && latest?.task_id !== selectedId && <p className="source-hint">正在追问 {timeLabel(props.active.created_at)} 的任务
           {latest && <button className="text-button" onClick={() => props.onSelect(latest)}>回到最新任务</button>}</p>}
         {props.active?.intermediate_results.plans?.length && !props.running ? <div className="quick-actions">{["为什么选这几个成员？", "移除一个成员会怎样？", "推荐另一个组合"].map(s =>
-          <button key={s} onClick={() => { setNote(false); setResearch(false); props.changeDraft(s); }}>{s}</button>)}</div> : null}
+          <button key={s} onClick={() => { setNote(false); setResearch("standard"); props.changeDraft(s); }}>{s}</button>)}</div> : null}
         <form onSubmit={e => { e.preventDefault(); props.onSubmit(note, research); }}>
           <label className="sr-only" htmlFor="requirement">{note ? "研究笔记" : "设计需求"}</label>
           <textarea id="requirement" value={props.draft} maxLength={2400} onChange={e => props.changeDraft(e.target.value)}
-            placeholder={note ? "记录研究笔记…" : research ? "描述希望核对的合成群落公开方法…" : props.active?.task_status === "clarification" ? "补充条件、调整人数或继续提问…" : "输入问题、设计需求，或追问已有方案…"}
+            placeholder={note ? "记录研究笔记…" : research === "strain_research" ? "输入研究领域、菌株名称或保藏编号…" : research === "literature_review" ? "描述希望核对的合成群落公开方法…" : props.active?.task_status === "clarification" ? "补充条件、调整人数或继续提问…" : "输入问题、设计需求，或追问已有方案…"}
             onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); props.onSubmit(note, research); } }}/>
           <div className="composer-footer"><div className="composer-modes">
-            <button type="button" className="text-button" aria-pressed={note} onClick={() => { setNote(!note); setResearch(false); }}>
+            <button type="button" className="text-button" aria-pressed={note} onClick={() => { setNote(!note); setResearch("standard"); }}>
               <FilePenLine size={15}/>{note ? "笔记模式" : "记笔记"}</button>
-            <button type="button" className="text-button" aria-pressed={research} onClick={() => {
-              setResearch(!research); setNote(false);
-              if (!research && !props.draft.trim()) props.changeDraft("请对合成微生物群落的公开研究方法进行文献调研，整理研究对象、方法、来源和适用范围，生成证据表和报告。");
+            <button type="button" className="text-button" aria-pressed={research === "literature_review"} onClick={() => {
+              setResearch(research === "literature_review" ? "standard" : "literature_review"); setNote(false);
+              if (!props.draft.trim()) props.changeDraft("请对合成微生物群落的公开研究方法进行文献调研，整理研究对象、方法、来源和适用范围，生成证据表和报告。");
             }}>文献调研</button>
+            <button type="button" className="text-button" aria-pressed={research === "strain_research"} onClick={() => {
+              setResearch(research === "strain_research" ? "standard" : "strain_research"); setNote(false);
+            }}>菌株调查</button>
           </div>
             {props.running ? <button type="button" className="button secondary" onClick={props.onCancel}><Square size={14}/>中断任务</button>
               : <button className="button primary" disabled={props.busy || props.loading || !props.draft.trim()}><Send size={15}/>{note ? "保存笔记" : "发送"}</button>}</div>
         </form>
       </div></section>
-      {showInspector && <RunInspector task={props.active} runtime={runtime} agents={props.agents} close={() => setShowInspector(false)} openArtifact={openResult}/>}
+      {showInspector && <RunInspector task={props.active} runtime={runtime} agents={props.agents} close={() => setShowInspector(false)}
+        openArtifact={openResult} openWorkspace={props.active ? () => props.onProjectTask(props.active!.task_id) : undefined}/>}
     </div>
   </div>;
 }

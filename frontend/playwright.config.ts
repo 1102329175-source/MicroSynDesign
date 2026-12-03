@@ -20,7 +20,7 @@ export default defineConfig({
       env: { LLM_PROVIDER: "demo", MICRO_LITERATURE_ONLINE: "false", MICRO_WORKSPACE: workspace },
       url: "http://127.0.0.1:8325/api/health", reuseExistingServer: false },
     { command: "npm run dev -- --hostname 127.0.0.1 --port 3325", cwd: __dirname,
-      env: { MICRO_API_ORIGIN: "http://127.0.0.1:8325" }, url: "http://127.0.0.1:3325", timeout: 120_000,
+      env: { MICRO_API_ORIGIN: "http://127.0.0.1:8325", MICRO_NEXT_DIST_DIR: ".next/e2e" }, url: "http://127.0.0.1:3325", timeout: 120_000,
       reuseExistingServer: false },
   ],
 });

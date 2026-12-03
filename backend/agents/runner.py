@@ -40,6 +40,10 @@ class AgentRun:
         spec = TOOLS[name]
         if spec.scope == "research" and not self.state.get("research_mode"):
             raise ModelError("工具仅可在研究任务中执行")
+        if spec.scope == "strain_research" and not self.state.get("strain_research"):
+            raise ModelError("工具仅可在菌株档案调查中执行")
+        if self.state.get("strain_research") and spec.scope == "workflow":
+            raise ModelError("菌株档案调查使用其独立研究工具")
         try:
             return spec.arguments.model_validate(args or {})
         except ValidationError as exc:
@@ -61,7 +65,7 @@ class AgentRun:
         self.emit("tool_started", "running", spec.description, tool=name, call_id=call_id, snapshot=public_input)
         try:
             async with asyncio.timeout(spec.timeout):
-                if spec.scope == "research" and not inspect.iscoroutinefunction(spec.function):
+                if spec.scope != "workflow" and not inspect.iscoroutinefunction(spec.function):
                     output = await asyncio.to_thread(spec.function, self.state, parameters)
                 else:
                     output = spec.function(self.state, parameters)

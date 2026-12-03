@@ -2,20 +2,26 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  BookOpen, ChevronRight, Database, Download, FileText, FlaskConical, House, Menu, MessageSquare,
+  BookOpen, ChevronRight, Database, Download, FileText, FlaskConical, FolderOpen, House, Menu, MessageSquare,
   Network as NetworkIcon, Plus, Radio, Settings2, X,
 } from "lucide-react";
 import { Dashboard, Status } from "@/components/dashboard";
 import { Design } from "@/components/design";
 import { Markdown } from "@/components/markdown";
 import { PaperLibrary, ProjectSwitcher } from "@/components/project-switcher";
-import { ResearchSkills, ScienceLibrary } from "@/components/science-library";
+import { ResearchMethods, ResearchSkills, ScienceLibrary } from "@/components/science-library";
+import { ProjectSpace } from "@/components/project-space";
 import { Composition, Empty, Network, Simulation } from "@/components/visuals";
 import { useSession } from "@/hooks/use-session";
 import { api, post, scenarios, timeLabel, type Health, type Project, type Overview, type Paper, type Session, type Strain, type Task, type TaskSummary } from "@/lib/api";
 
 const navigation = [
-  { id: "design", label: "AI 对话工作台", icon: MessageSquare },
+  { id: "design", label: "工作台", icon: MessageSquare },
+  { id: "project", label: "项目空间", icon: FolderOpen },
+  { id: "resources", label: "科学资源", icon: BookOpen },
+  { id: "settings", label: "设置", icon: Settings2 },
+] as const;
+const legacyNavigation = [
   { id: "literature", label: "文献库", icon: BookOpen },
   { id: "network", label: "菌群可视化", icon: NetworkIcon },
   { id: "strains", label: "菌株知识库", icon: Database },
@@ -23,19 +29,20 @@ const navigation = [
   { id: "skills", label: "研究 Skills", icon: BookOpen },
   { id: "reports", label: "设计报告中心", icon: FileText },
   { id: "home", label: "科研总览", icon: House },
-  { id: "settings", label: "设置", icon: Settings2 },
 ] as const;
-type View = typeof navigation[number]["id"];
+type View = (typeof navigation)[number]["id"] | (typeof legacyNavigation)[number]["id"];
 
 function hashView(): View {
-  const hash = location.hash.slice(1);
-  return navigation.find((item) => item.id === hash)?.id ?? "design";
+  const hash = location.hash.slice(1).split("/")[0];
+  return [...navigation, ...legacyNavigation].find((item) => item.id === hash)?.id ?? "design";
 }
 
 export default function Page() {
   const [view, setView] = useState<View>("design");
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectId, setProjectId] = useState("default");
+  const [projectTaskId, setProjectTaskId] = useState("");
+  const [resourceTab, setResourceTab] = useState("real");
   const [health, setHealth] = useState<Health>();
   const [papers, setPapers] = useState<Paper[]>();
   const [overview, setOverview] = useState<Overview>();
@@ -74,7 +81,17 @@ export default function Page() {
   }, []);
 
   useEffect(() => {
-    const route = () => setView(hashView());
+    const route = () => {
+      const next = hashView();
+      setView(next);
+      const [, first, second] = location.hash.slice(1).split("/");
+      if (next === "project" && second && /^(default|[a-f0-9]{32})$/.test(first)) {
+        setProjectId(first);
+        localStorage.setItem("microsyn-project", first);
+      }
+      const task = second || first;
+      setProjectTaskId(next === "project" && /^[a-f0-9]{32}$/.test(task || "") ? task : "");
+    };
     route();
     setSessionId(localStorage.getItem("microsyn-session") || "");
     restoredProject.current = localStorage.getItem("microsyn-project") || "default";
@@ -89,6 +106,14 @@ export default function Page() {
   function navigate(target: View) {
     setView(target);
     location.hash = target;
+    setMobileNav(false);
+    window.scrollTo(0, 0);
+  }
+
+  function openProjectTask(id: string) {
+    setProjectTaskId(id);
+    setView("project");
+    location.hash = id ? "project/" + projectId + "/" + id : "project";
     setMobileNav(false);
     window.scrollTo(0, 0);
   }
@@ -160,11 +185,11 @@ export default function Page() {
     selectSession(task.session_id); chooseTask(task.task_id);
   };
 
-  async function submit(note: boolean, research: boolean) {
+  async function submit(note: boolean, research: "standard" | "literature_review" | "strain_research") {
     const text = draft.trim();
     if (!text || chat.running || chat.submitting) return;
     const canFollow = current?.task_status === "clarification" || current?.task_status === "completed";
-    const source = canFollow && !research ? current?.task_id : undefined;
+    const source = canFollow && research === "standard" ? current?.task_id : undefined;
     if (await chat.submit(text, source, source ? plan?.community_id : undefined, () => createSession(true), note, research)) {
       setDraft(currentDraft => currentDraft.trim() === text ? "" : currentDraft);
       if (!note) { chooseTask(""); choosePlan(""); }
@@ -174,15 +199,15 @@ export default function Page() {
   const fetchedArchive = archive?.task_id === archiveId ? archive : undefined;
   const archivePlans = fetchedArchive?.intermediate_results.plans ?? [];
   const shownPlan = archivePlans.find((candidate) => candidate.community_id === planId) ?? archivePlans[0];
-  const activeNav = navigation.find((item) => item.id === view)!;
-  const scientificView = view === "science" || view === "skills" || (view === "design" &&
-    current?.intermediate_results.execution_plan?.route === "research") || (view === "reports" && !!fetchedArchive?.intermediate_results.research);
+  const activeNav = [...navigation, ...legacyNavigation].find((item) => item.id === view)!;
+  const scientificView = ["science", "skills", "project", "resources"].includes(view) ||
+    (view === "design" && !!current?.intermediate_results.research) || (view === "reports" && !!fetchedArchive?.intermediate_results.research);
 
   return <div className="shell">
     {mobileNav && <button className="mobile-scrim" aria-label="关闭导航" onClick={() => setMobileNav(false)} />}
     <aside className={"sidebar" + (mobileNav ? " mobile-open" : "")}>
       <button className="brand" onClick={() => navigate("design")}><span className="brand-icon"><NetworkIcon size={23} /></span>
-        <span><strong>MicroSynDesign</strong><small>微群智设</small></span></button>
+        <span><strong>菌合万象</strong><small>MicroSynDesign</small></span></button>
       <ProjectSwitcher projects={projects} selected={projectId} select={chooseProject} create={createProject}/>
       <button className="button sidebar-new" onClick={newTask}><Plus size={18} />新建研究会话</button>
       <nav aria-label="主导航">
@@ -223,11 +248,26 @@ export default function Page() {
           busy={chat.submitting} error={chat.error} streamIssue={chat.issue} live={chat.runtime}
           loading={!!sessionId && !chat.detail && !chat.error} retry={chat.reload}
           draft={draft} changeDraft={setDraft} onSubmit={submit} onCancel={chat.cancel}
-          onSelect={(task) => { chooseTask(task.task_id); choosePlan(""); }} plan={plan} setPlan={choosePlan}
+          onSelect={(task) => { chooseTask(task.task_id); choosePlan(""); }} plan={plan} setPlan={choosePlan} onProjectTask={openProjectTask}
           onMember={(id) => { setStrainId(id); navigate("strains"); }} />}
         {view === "strains" && <StrainLibrary requested={strainId} clear={() => setStrainId("")} />}
         {view === "science" && <ScienceLibrary/>}
         {view === "skills" && <ResearchSkills/>}
+        {view === "project" && <ProjectSpace key={projectId} agents={overview?.agents ?? []} projectId={projectId}
+          taskId={projectTaskId} showTask={openProjectTask} openSession={selectSession}/>}
+        {view === "resources" && <div className="view resources-view">
+          <div className="page-heading"><h1>科学资源中心</h1></div>
+          <div className="workspace-tabs">{[["real", "真实菌种库"], ["papers", "文献"], ["datasets", "科学数据与数据集"],
+            ["skills", "Skills"], ["methods", "Methods"], ["simulation", "模拟菌株"]].map(([id, label]) =>
+            <button type="button" className="text-button" key={id} onClick={() => setResourceTab(id)}
+              aria-pressed={resourceTab === id}>{label}</button>)}</div>
+          {resourceTab === "real" && <ScienceLibrary key="real" strainOnly/>}
+          {resourceTab === "papers" && <PaperLibrary papers={papers} error={error}/>}
+          {resourceTab === "datasets" && <ScienceLibrary key="datasets"/>}
+          {resourceTab === "skills" && <ResearchSkills/>}
+          {resourceTab === "methods" && <ResearchMethods/>}
+          {resourceTab === "simulation" && <StrainLibrary requested="" clear={() => {}}/>}
+        </div>}
         {view === "literature" && <PaperLibrary papers={papers} error={error}/>}
         {view === "settings" && <section className="view"><div className="page-heading"><h1>工作区设置</h1></div>
           <div className="panel settings-panel"><h2>服务端配置</h2><dl><dt>模型供应商</dt><dd>{health?.provider || "Demo"}</dd>
