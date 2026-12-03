@@ -1,0 +1,85 @@
+{
+  "dataset_id": "bacdive-food-fermentation-identities",
+  "version": "2026-12-03",
+  "title": "BacDive 食品发酵相关菌株身份样本",
+  "acquired_on": "2026-12-03",
+  "source": {
+    "source_id": "bacdive",
+    "name": "BacDive · Leibniz Institute DSMZ",
+    "url": "https://bacdive.dsmz.de/",
+    "terms_url": "https://bacdive.dsmz.de/about",
+    "licence": "CC BY 4.0",
+    "scope": "Curated strain identity fields from public BacDive records. Preserve record-level attribution."
+  },
+  "transformation": "从公开记录的名称和标识段人工摘录，分开整理分类名称和保藏编号。保留一组 DSM 与 ATCC 等价编号。来源有历史 DOI 时记录可定位版本。",
+  "records": [
+    {
+      "entity": "taxonomy",
+      "record_id": "bacdive-taxon-6449",
+      "name": "Lactobacillus delbrueckii subsp. bulgaricus",
+      "rank": "subspecies",
+      "url": "https://bacdive.dsmz.de/strain/6449"
+    },
+    {
+      "entity": "strain_records",
+      "record_id": "bacdive-6449",
+      "name": "Lactobacillus delbrueckii subsp. bulgaricus",
+      "accession": "DSM 20081",
+      "equivalent_accession": "ATCC 11842",
+      "taxonomy_id": "bacdive-taxon-6449",
+      "url": "https://bacdive.dsmz.de/strain/6449",
+      "source_version": "10.13145/bacdive6449.20191129.4.1"
+    },
+    {
+      "entity": "taxonomy",
+      "record_id": "bacdive-taxon-6450",
+      "name": "Lactobacillus delbrueckii subsp. delbrueckii",
+      "rank": "subspecies",
+      "url": "https://bacdive.dsmz.de/strain/6450"
+    },
+    {
+      "entity": "strain_records",
+      "record_id": "bacdive-6450",
+      "name": "Lactobacillus delbrueckii subsp. delbrueckii",
+      "accession": "DSM 20074",
+      "equivalent_accession": "ATCC 9649",
+      "taxonomy_id": "bacdive-taxon-6450",
+      "url": "https://bacdive.dsmz.de/strain/6450",
+      "source_version": "10.13145/bacdive6450.20170425.1"
+    },
+    {
+      "entity": "taxonomy",
+      "record_id": "bacdive-taxon-6629",
+      "name": "Lactiplantibacillus plantarum subsp. plantarum",
+      "rank": "subspecies",
+      "url": "https://bacdive.dsmz.de/strain/6629"
+    },
+    {
+      "entity": "strain_records",
+      "record_id": "bacdive-6629",
+      "name": "Lactiplantibacillus plantarum subsp. plantarum",
+      "accession": "DSM 20174",
+      "equivalent_accession": "ATCC 14917",
+      "taxonomy_id": "bacdive-taxon-6629",
+      "url": "https://bacdive.dsmz.de/strain/6629",
+      "source_version": "10.13145/bacdive6629.20180622.3"
+    },
+    {
+      "entity": "taxonomy",
+      "record_id": "bacdive-taxon-14702",
+      "name": "Lactococcus lactis",
+      "rank": "species",
+      "url": "https://bacdive.dsmz.de/strain/14702"
+    },
+    {
+      "entity": "strain_records",
+      "record_id": "bacdive-14702",
+      "name": "Lactococcus lactis",
+      "accession": "DSM 20481",
+      "equivalent_accession": "ATCC 19435",
+      "taxonomy_id": "bacdive-taxon-14702",
+      "url": "https://bacdive.dsmz.de/strain/14702",
+      "source_version": "public record checked 2026-12-03"
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 # MicroSynDesign（微群智设）技术文档
 
-- **适用版本** 第五阶段开发版，FastAPI 应用版本 0.5.0，业务数据库版本 1
+- **适用版本** 第六阶段开发版，FastAPI 应用版本 0.6.0，业务数据库版本 2，独立科学数据库版本 1
 - **核对日期** 2026 年 12 月 2 日
 - **维护范围** 本地工作台、Agent 调度、SIM 计算、证据审核与任务记录
 
@@ -474,8 +474,10 @@ uv run --locked python scripts/demo.py --live
 
 ## 第十七章 当前已知限制
 
+- **Implemented** 科学库保存经核对的 4 条分类身份、4 条菌株身份、4 条文献和 5 条证据。任务工作区提供版本化文件、工具来源和 ZIP 导出。 [科学目录](SCIENTIFIC_DATA_FOUNDATION.md) · [文件工作区](RESEARCH_WORKSPACE.md)
+- **Partial** 文献调研支持固定公开方法语料、可选在线候选检索和确定性审核。技能管理支持清单导入和启停，两个内置 Skill 在研究任务内登记实际使用记录。 [第六阶段架构与验收](PHASE_6_ARCHITECTURE.md)
 - **Implemented** 设计使用 10 条虚构 SIM 档案和抽象接口。内置 4 条真实论文书目作为方法背景。工具实际执行并保存结果，SIM 规则分用于同一设定下的方案比较。
-- **Planned** 接入真实菌株时需支持菌株级标识、资料来源及逐项功能证据。目前筛选读取随附 JSON，`Strain` 限定 SIM 编号和模拟证据级别，Review 按同一目录核对档案。真实组合的效果还需要适用的模型与独立数据验证。[档案读取](../backend/tools/knowledge.py) · [审核实现](../backend/tools/report.py)
+- **Planned** 扩展经许可的表型证据和公开观测数据。模拟筛选继续读取随附 JSON，`Strain` 限定 SIM 编号和模拟证据级别，Review 按同一目录核对档案。 [档案读取](../backend/tools/knowledge.py) · [审核实现](../backend/tools/report.py)
 - **Partial** Europe PMC 返回依赖网络与查询结果。摘要分类有启发式限制，审核追溯记录和链接，全文和实验条件需要科研人员复核。
 - **Partial** 开放式对话需要可用的模型。离线模式可用本地概念说明和确定性设计工具。浏览器展示已组装的答复段落与 Agent 事件。
 - **Partial** 模型与 SQLite 部署为本地单进程。缺失的旧评分输入如实展示。不同历史版本应保存明确输入和配置。
@@ -536,6 +538,7 @@ def predict_community_function(
 | 第四阶段 `a9a1d23`，FastAPI 0.4.0 | 支持按配置切换模型与评分版本，加入固定证据基准、任务归档核验和多配置回归 |
 | 第五阶段 `c4519d4`，FastAPI 0.5.0 | 业务库 v1、项目与消息、独立运行尝试、检查点恢复与科研对话工作台 |
 | 对话与人数调整，业务库 v1 | 增加开放对话、库存校验、较大组合权重搜索与旧澄清恢复。长提示词实测见第十六章 |
+| 第六阶段，FastAPI 0.6.0，业务库 v2 | 独立科学库、任务文件、扩展研究工具、证据审核与固定语料评测。 [架构与运行记录](PHASE_6_ARCHITECTURE.md) |
 
 重要选择为保持现有 HTTPX 和 LangGraph 技术栈，使用 Pydantic 限定模型建议，由 Python 持有真正的调度、科学计算和文献边界。历史跟踪使用 SQLite Task JSON 和 Checkpointer。报告保存配置快照。尚待完善的工作和验收依据记录在路线图。 [开发路线图](DEVELOPMENT_ROADMAP.md) · [修改前架构审查](PHASE_3_ARCHITECTURE_REVIEW.md)
 

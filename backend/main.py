@@ -16,6 +16,10 @@ from backend.agents.registry import AGENTS
 from backend.config import Settings
 from backend.database import workspace_lock
 from backend.execution import ExecutionService
+from backend.research_api import research_routes
+from backend.research_files import ResearchFiles
+from backend.research_skills import Skills
+from backend.scientific_data import ScientificCatalogue
 from backend.workbench_api import workbench_routes
 from backend.llm.client import LLMClient
 from backend.schemas import Task, TaskInput
@@ -36,6 +40,10 @@ def create_app(settings: Settings | None = None):
     async def lifespan(app):
         with workspace_lock(settings.workspace):
             db = app.state.store = Store(settings.workspace)
+            app.state.science = science = ScientificCatalogue(settings.workspace)
+            science.seed()
+            app.state.research_files = files = ResearchFiles(db)
+            app.state.skills = Skills(db)
             async with (
                 aiosqlite.connect(settings.workspace / "checkpoints.sqlite3") as conn,
                 httpx.AsyncClient(timeout=settings.llm_timeout) as http,
@@ -44,15 +52,15 @@ def create_app(settings: Settings | None = None):
                            if isinstance(cls, type) and cls.__module__ == schemas.__name__ and issubclass(cls, BaseModel)]
                 saver = AsyncSqliteSaver(conn, serde=JsonPlusSerializer(allowed_msgpack_modules=allowed))
                 model = LLMClient(settings, http) if settings.mode == "model" else None
-                graph = build_graph(settings, saver, model)
-                app.state.execution = service = ExecutionService(db, graph, settings)
+                graph = build_graph(settings, saver, model, research_context={"science": science, "research_files": files})
+                app.state.execution = service = ExecutionService(db, graph, settings, files)
                 service.recover()
                 try:
                     yield
                 finally:
                     await service.close()
 
-    app = FastAPI(title="MicroSynDesign", version="0.5.0", lifespan=lifespan)
+    app = FastAPI(title="MicroSynDesign", version="0.6.0", lifespan=lifespan)
 
     def store() -> Store:
         return app.state.store
@@ -70,6 +78,7 @@ def create_app(settings: Settings | None = None):
         return session
 
     app.include_router(workbench_routes(store, require_session, require_task))
+    app.include_router(research_routes())
 
     @app.get("/api/health")
     async def health():
@@ -136,7 +145,11 @@ def create_app(settings: Settings | None = None):
     async def submit(session_id: str, request: TaskInput):
         require_session(session_id)
         db = store()
-        if request.source_task_id:
+        if request.task_kind == "literature_review":
+            if request.source_task_id or request.focus_community_id:
+                raise HTTPException(422, "文献调研以当前研究请求创建独立任务")
+            source = None
+        elif request.source_task_id:
             source = require_task(request.source_task_id)
             if source.session_id != session_id or source.task_status not in {"completed", "clarification"}:
                 raise HTTPException(409, "追问来源必须是本会话的已完成任务或待澄清任务")

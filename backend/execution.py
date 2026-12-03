@@ -6,6 +6,7 @@ from fastapi.encoders import jsonable_encoder
 
 from backend.agents.registry import AGENTS
 from backend.events import WorkflowEvent
+from backend.research_files import FilePolicyError
 from backend.schemas import Community, DesignRequest, Intent, Interaction, LiteratureResult, Strain, Task, TaskInput
 from backend.tools.member_count import requested_count
 from backend.workflow import DesignState
@@ -15,6 +16,9 @@ logger = logging.getLogger(__name__)
 
 def graph_input(task, request, previous, pending):
     inputs: DesignState = {"task_id": task.task_id, "requirement": request.user_requirement}
+    if request.task_kind == "literature_review":
+        inputs["research_mode"] = True
+        return inputs
     focus_id = request.focus_community_id
     if pending:
         context = pending.intermediate_results
@@ -51,10 +55,11 @@ def graph_input(task, request, previous, pending):
 
 
 class ExecutionService:
-    def __init__(self, store, graph, settings):
+    def __init__(self, store, graph, settings, research_files=None):
         self.store = store
         self.graph = graph
         self.settings = settings
+        self.research_files = research_files
         self.workers = {}
         self.closing = False
 
@@ -92,6 +97,8 @@ class ExecutionService:
     async def run(self, task: Task, launch: dict, recovering: bool):
         db = self.store
         try:
+            if self.research_files:
+                self.research_files.initialize(task.task_id)
             request = TaskInput.model_validate(launch["request"])
             previous = db.get_task(task.source_task_id) if task.source_task_id else None
             pending = db.get_task(launch["pending"]) if launch.get("pending") else None
@@ -124,13 +131,13 @@ class ExecutionService:
         keys = ("design_request", "decision_source", "agent_plan", "execution_plan", "intent", "literature", "strains", "features",
                 "candidates", "interactions", "interaction_explanation", "baseline", "comparison",
                 "plans", "evaluations", "audit", "audit_emphasis", "scoring_version",
-                "scoring_config", "sensitivity", "removal_comparison", "search_range")
+                "scoring_config", "sensitivity", "removal_comparison", "search_range", "research", "research_plan")
         intermediate = {key: jsonable_encoder(final[key]) for key in keys if key in final}
         if final["execution_plan"].route in {"chat", "knowledge"}:
             intermediate["pending_task_id"] = inputs.get("pending_task_id")
             focus = inputs.get("focus")
             intermediate["focus_community_id"] = focus.community_id if focus else None
-        if final["design_request"].needs_clarification:
+        if final.get("design_request") and final["design_request"].needs_clarification:
             focus = inputs.get("focus")
             prior = inputs.get("pending_requirement", "")
             intermediate["request_context"] = (prior + "\n" + request.user_requirement).strip()[-4800:]
@@ -142,6 +149,11 @@ class ExecutionService:
             task.task_id, "completed", intermediate_results=intermediate,
             final_report=report, reply=final["reply"],
         )
+        if self.research_files and saved.task_status == "completed":
+            try:
+                self.research_files.refresh(task.task_id)
+            except (OSError, FilePolicyError):
+                logger.warning("Research workspace mirror could not be refreshed for task %s", task.task_id)
         if report and saved.task_status == "completed":
             # The API always serves the transactionally published report in SQLite.
             path = db.reports / f"{task.task_id}.md"

@@ -58,6 +58,7 @@ export interface Task extends TaskSummary {
     baseline?: { function: number; stability: number; overall: number };
     audit?: { checks: string[] };
     literature?: { papers: Paper[]; retrieval: "local" | "online" | "fallback"; retrieval_issue?: string | null };
+    research?: { retrieval: { retrieval: string; retrieval_issue?: string | null }; skills: {name: string; version: string}[] };
   };
 }
 export interface Project { project_id: string; name: string; description: string; created_at: string; updated_at: string }

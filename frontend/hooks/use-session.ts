@@ -42,7 +42,7 @@ export function useSession(sessionId: string, refreshIndex: () => void, forgetSe
   }, [refreshIndex]);
   const stream = useRuntime(running, true, adopt);
 
-  async function submit(text: string, source?: string, focus?: string, create?: () => Promise<string>, note = false) {
+  async function submit(text: string, source?: string, focus?: string, create?: () => Promise<string>, note = false, research = false) {
     setSubmitting(true);
     setError("");
     try {
@@ -51,6 +51,7 @@ export function useSession(sessionId: string, refreshIndex: () => void, forgetSe
       if (note) await api<Message>("/sessions/" + id + "/messages", post({ content: text }));
       else await api<Task>("/sessions/" + id + "/tasks", post({
         user_requirement: text, source_task_id: source, focus_community_id: focus,
+        task_kind: research ? "literature_review" : "standard",
       }));
       await load(id);
       refreshIndex();

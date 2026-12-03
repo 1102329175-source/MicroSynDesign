@@ -1,0 +1,112 @@
+{
+  "dataset_id": "community-methods-literature",
+  "version": "2026-12-03",
+  "title": "合成群落公开方法证据样本",
+  "acquired_on": "2026-12-03",
+  "source": {
+    "source_id": "pubmed-publishers",
+    "name": "PubMed 与期刊原文",
+    "url": "https://pubmed.ncbi.nlm.nih.gov/",
+    "terms_url": "https://www.ncbi.nlm.nih.gov/home/about/policies/",
+    "licence": "Bibliographic facts and project-written annotations. Article rights apply per publisher.",
+    "scope": "Record identifiers and original Chinese annotations. MIMIC Figure 1 was checked in the open article."
+  },
+  "transformation": "对照 PubMed 和出版方页面复核标题和标识。按证据层级记录项目撰写的概述。MIMIC 另对照原文图 1，将审阅范围限定到图示。",
+  "records": [
+    {
+      "entity": "publications",
+      "record_id": "pmid-39478084",
+      "name": "Community standards and future opportunities for synthetic communities in plant–microbiota research",
+      "doi": "10.1038/s41564-024-01833-4",
+      "pmid": "39478084",
+      "year": 2024,
+      "journal": "Nature Microbiology",
+      "url": "https://doi.org/10.1038/s41564-024-01833-4"
+    },
+    {
+      "entity": "evidence_claims",
+      "record_id": "abstract-39478084",
+      "publication_id": "pmid-39478084",
+      "name": "文章讨论植物相关合成群落研究的共同标准，包括样本和数据共享、跨团队比较以及相应的报告规范。",
+      "study_object": "植物相关微生物群落研究的共同标准",
+      "scope": "观点文章，可用于讨论可追溯性和可比性。",
+      "locator": "Abstract",
+      "verification": "metadata_and_abstract",
+      "url": "https://pubmed.ncbi.nlm.nih.gov/39478084/"
+    },
+    {
+      "entity": "publications",
+      "record_id": "pmid-39478083",
+      "name": "A cross-systems primer for synthetic microbial communities",
+      "doi": "10.1038/s41564-024-01827-2",
+      "pmid": "39478083",
+      "year": 2024,
+      "journal": "Nature Microbiology",
+      "url": "https://doi.org/10.1038/s41564-024-01827-2"
+    },
+    {
+      "entity": "evidence_claims",
+      "record_id": "abstract-39478083",
+      "publication_id": "pmid-39478083",
+      "name": "文章综述如何在多个研究系统中使用简化群落研究生态关系，并讨论可重复性、评估和伦理问题。",
+      "study_object": "多个研究系统中的合成群落模型",
+      "scope": "PubMed 标为综述，可作为研究设计与术语背景。",
+      "locator": "Abstract",
+      "verification": "metadata_and_abstract",
+      "url": "https://pubmed.ncbi.nlm.nih.gov/39478083/"
+    },
+    {
+      "entity": "publications",
+      "record_id": "pmid-40408146",
+      "name": "MIMIC: a Python package for simulating, inferring, and predicting microbial community interactions and dynamics",
+      "doi": "10.1093/bioinformatics/btaf174",
+      "pmid": "40408146",
+      "year": 2025,
+      "journal": "Bioinformatics",
+      "url": "https://doi.org/10.1093/bioinformatics/btaf174"
+    },
+    {
+      "entity": "evidence_claims",
+      "record_id": "abstract-40408146",
+      "publication_id": "pmid-40408146",
+      "name": "论文介绍 Python 软件 MIMIC，将群落动态模拟、参数推断和预测方法集成到同一个工具包。",
+      "study_object": "微生物群落动态建模软件",
+      "scope": "软件方法论文，可作为建模工具比较的背景。",
+      "locator": "Abstract",
+      "verification": "metadata_and_abstract",
+      "url": "https://pubmed.ncbi.nlm.nih.gov/40408146/"
+    },
+    {
+      "entity": "publications",
+      "record_id": "pmid-30082706",
+      "name": "Synthetic microbe communities provide internal reference standards for metagenome sequencing and analysis",
+      "doi": "10.1038/s41467-018-05555-0",
+      "pmid": "30082706",
+      "year": 2018,
+      "journal": "Nature Communications",
+      "url": "https://doi.org/10.1038/s41467-018-05555-0"
+    },
+    {
+      "entity": "evidence_claims",
+      "record_id": "abstract-30082706",
+      "publication_id": "pmid-30082706",
+      "name": "作者评估了用于宏基因组测量的人工 DNA 内参，并报告其在样本定量比较和方法基准评估中的用途。",
+      "study_object": "宏基因组测量的人工 DNA 内参",
+      "scope": "摘要报告内参测量实验，证据范围限论文中的测量体系。",
+      "locator": "Abstract",
+      "verification": "metadata_and_abstract",
+      "url": "https://pubmed.ncbi.nlm.nih.gov/30082706/"
+    },
+    {
+      "entity": "evidence_claims",
+      "record_id": "figure1-40408146",
+      "publication_id": "pmid-40408146",
+      "name": "图 1 用合成时间序列说明模型参数推断，并用既有废水数据演示推断结果的可视化。",
+      "study_object": "MIMIC 软件方法示例",
+      "scope": "核验限于图示的方法与示例数据。图中的推断矩阵属于模型输出。",
+      "locator": "Figure 1b,d",
+      "verification": "full_text",
+      "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC12119135/#btaf174-F1"
+    }
+  ]
+}

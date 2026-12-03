@@ -9,11 +9,10 @@ from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from backend.resources import index_results, seed_catalog
-from backend.run_records import close_attempts, plan_runs, project_event
 from backend.schemas import ExecutionPlan, Task
 
-SCHEMA_VERSION = 1
-DATABASES = ("microsyn.sqlite3", "checkpoints.sqlite3")
+SCHEMA_VERSION = 2
+DATABASES = ("microsyn.sqlite3", "checkpoints.sqlite3", "science.sqlite3")
 
 
 def now():
@@ -61,6 +60,16 @@ def copy_workspace(source: Path, destination: Path, *, restore=False):
                 for task_id, report in conn.execute("SELECT task_id,json_extract(data,'$.final_report') FROM tasks"):
                     if report and len(task_id) == 32 and all(c in "0123456789abcdef" for c in task_id):
                         (reports / f"{task_id}.md").write_text(report, encoding="utf-8")
+                version = conn.execute("PRAGMA user_version").fetchone()[0]
+                file_tasks = (conn.execute("SELECT DISTINCT task_id FROM research_files").fetchall()
+                              if version == SCHEMA_VERSION else [])
+            if file_tasks:
+                from backend.research_files import ResearchFiles
+                from backend.store import Store
+
+                files = ResearchFiles(Store(staging))
+                for (task_id,) in file_tasks:
+                    files.refresh(task_id)
         staging.rename(destination)
 
 
@@ -78,8 +87,40 @@ def migrate(conn, root):
     version = conn.execute("PRAGMA user_version").fetchone()[0]
     if version == SCHEMA_VERSION:
         return
-    if version != 0:
+    if version not in {0, 1}:
         raise ValueError(f"不支持该工作区的数据库版本 {version}")
+    if version == 1:
+        copy_workspace(root, root / "backups" / ("before-v2-" + uuid4().hex))
+    else:
+        migrate_v1(conn, root)
+    conn.execute("ALTER TABLE artifacts RENAME TO artifacts_v1")
+    conn.execute("""CREATE TABLE artifacts (
+        artifact_id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks,
+        run_id TEXT REFERENCES agent_runs, kind TEXT NOT NULL, name TEXT NOT NULL,
+        path TEXT NOT NULL, created_at TEXT NOT NULL
+    )""")
+    conn.execute("INSERT INTO artifacts SELECT * FROM artifacts_v1")
+    conn.execute("DROP TABLE artifacts_v1")
+    conn.execute("CREATE INDEX artifact_runs ON artifacts(run_id)")
+    conn.execute("CREATE INDEX task_artifacts ON artifacts(task_id)")
+    conn.execute("""CREATE TABLE research_files (
+        file_id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks, run_id TEXT,
+        logical_path TEXT NOT NULL, version INTEGER NOT NULL, sha256 TEXT NOT NULL,
+        media_type TEXT NOT NULL, source TEXT NOT NULL, created_at TEXT NOT NULL, content BLOB NOT NULL,
+        UNIQUE(task_id,logical_path,version)
+    )""")
+    conn.execute("""CREATE TABLE research_skills (
+        name TEXT NOT NULL, version TEXT NOT NULL, data TEXT NOT NULL,
+        enabled INTEGER NOT NULL CHECK(enabled IN (0,1)), PRIMARY KEY(name,version)
+    )""")
+    if conn.execute("PRAGMA foreign_key_check").fetchone():
+        raise ValueError("工作区外键检查失败")
+    conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+
+
+def migrate_v1(conn, root):
+    from backend.run_records import close_attempts, plan_runs, project_event
+
     legacy = conn.execute("SELECT 1 FROM sqlite_master WHERE name='tasks'").fetchone()
     if legacy:
         # Keep both stores before the first DDL or legacy-data write.
@@ -122,4 +163,3 @@ def migrate(conn, root):
             index_results(conn, task)
     if conn.execute("PRAGMA foreign_key_check").fetchone():
         raise ValueError("历史库外键检查失败")
-    conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")

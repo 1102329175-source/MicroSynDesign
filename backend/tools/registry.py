@@ -1,9 +1,13 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, TypeAdapter
 
-from backend.schemas import OptimizationResult, SearchKeyword, StructuredOutput
+from backend.schemas import (
+    BaselineResult, Interaction, LiteratureResult, OptimizationResult, RemovalComparison, ReviewResult,
+    SearchKeyword, Strain, StructuredOutput,
+)
+from backend.tools import research
 from backend.tools.computation import (
     SimulationOptimizer, analyze_metabolic_interaction, compare_removal, evaluate_baseline, optimize_community,
 )
@@ -28,6 +32,11 @@ class ToolSpec:
     arguments: type[BaseModel] = NoArgs
     model_visible: bool = True
     merge_arguments: Callable | None = None
+    output: object = dict
+    timeout: float = 12
+    scope: str = "workflow"
+    repeatable: bool = False
+    redact_arguments: tuple[str, ...] = ()
 
     def schema(self, name: str) -> dict:
         return {
@@ -36,6 +45,9 @@ class ToolSpec:
             },
         }
 
+    def validate_output(self, value):
+        return TypeAdapter(self.output).validate_python(value)
+
 
 def merge_search_arguments(searches: list[SearchArgs]) -> dict:
     keywords = list(dict.fromkeys(word for search in searches for word in search.keywords))
@@ -43,6 +55,8 @@ def merge_search_arguments(searches: list[SearchArgs]) -> dict:
 
 
 async def literature_search(state, args: SearchArgs):
+    if state.get("research_mode"):
+        return await search_literature(state["literature_online"], ["community assembly", "reproducibility"])
     scenario = state["intent"].scenario
     allowed = set(DEFAULT_KEYWORDS[scenario]) | {
         "functional diversity", "community assembly", "ecological modeling", "community dynamics",
@@ -104,3 +118,35 @@ TOOLS = {
                        ), model_visible=False),
     "generate_design_report": ToolSpec("按已审核的结构化结果生成 Markdown。", report, model_visible=False),
 }
+
+for name, output in {
+    "search_literature": LiteratureResult, "query_strain": list[Strain], "analyze_metabolic_interaction": list[Interaction],
+    "predict_community_function": BaselineResult, "compare_removal": RemovalComparison,
+    "optimize_community": OptimizationResult, "review": ReviewResult, "generate_design_report": str,
+}.items():
+    TOOLS[name] = replace(TOOLS[name], output=output, timeout=20 if name == "search_literature" else 12)
+
+
+def scoped(description, function, args=NoArgs, output=dict, *, timeout=8, redact=()):
+    return ToolSpec(description, function, args, model_visible=False, output=output, timeout=timeout,
+                    scope="research", repeatable=True, redact_arguments=redact)
+
+
+TOOLS.update({
+    "get_publication_metadata": scoped("读取指定版本的文献标识及书目", research.metadata, research.PublicationRef),
+    "read_literature": scoped("读取带原文位置的文献审阅记录", research.evidence, research.PublicationRef, list[dict]),
+    "query_scientific_database": scoped("检索审核过的科学目录", research.query, research.CatalogueQuery, list[dict]),
+    "list_datasets": scoped("列出数据集版本及许可", research.datasets, output=list[dict]),
+    "inspect_dataset": scoped("核对数据集快照和实体数量", research.inspect_dataset, research.DatasetRef, research.DatasetResult),
+    "list_files": scoped("列出当前任务的文件版本", research.list_files, output=list[research.FileResult]),
+    "read_text": scoped("读取任务内 UTF-8 文档", research.read_text, research.FileRef, research.TextResult),
+    "read_pdf": scoped("从任务内 PDF 提取前五页文本", research.read_pdf, research.FileRef, research.TextResult),
+    "read_table": scoped("读取任务内 CSV", research.read_table, research.FileRef, research.TableResult),
+    "write_file": scoped("保存带版本的任务文件", research.write_file, research.WriteFile, research.FileResult, redact=("text",)),
+    "create_artifact": scoped("确认产物文件及执行归属", research.create_artifact, research.FileRef, research.FileResult),
+    "validate_citation": scoped("核对快照中的引文标识及证据位置", research.validate_citation,
+                                research.PublicationRef, research.CitationResult),
+    "validate_dataset": scoped("校验数据集版本完整性", research.inspect_dataset, research.DatasetRef, research.DatasetResult),
+    "summarize_table": scoped("统计 CSV 指定列的频数", research.summarize, research.SummaryArgs, research.SummaryResult),
+    "plot_chart": scoped("以实际 CSV 频数生成 PNG 柱状图", research.plot, research.ChartArgs, research.FileResult),
+})

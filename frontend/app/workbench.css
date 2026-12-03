@@ -67,3 +67,21 @@
   .workbench .chat { height: max(420px,calc(100dvh - 71px)); }
   .research-results { padding: 8px; }
 }
+.composer-modes { display: flex; flex-wrap: wrap; gap: 5px; }
+.science-view { display: grid; gap: 16px; }
+.science-datasets { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 14px; }
+.science-card { padding: 18px; min-width: 0; overflow-wrap: anywhere; }
+.science-card h2 { font-size: 1.1rem; margin: 0 0 8px; }
+.science-card p, .science-card small { color: var(--muted); }
+.science-controls { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }
+.science-controls label { display: grid; gap: 5px; min-width: 0; }
+.science-controls input, .science-controls select { width: 100%; padding: 7px; border: 1px solid var(--border); border-radius: 6px; }
+.science-records article { border-bottom: 1px solid var(--border); padding: 10px 0; display: grid; gap: 3px; }
+.research-files .report-actions { flex-wrap: wrap; }
+.file-upload { display: inline-flex; align-items: center; gap: 5px; }
+.file-upload input { max-width: min(100%, 180px); }
+.file-tree { border-bottom: 1px solid var(--border); padding: 7px 0; }
+.file-tree > div { display: flex; padding: 2px 0 2px 12px; align-items: center; gap: 8px; }
+.file-preview { padding-top: 10px; min-width: 0; }
+.file-preview img { max-width: 100%; height: auto; border-radius: 8px; }
+.science-card pre, .file-preview pre { white-space: pre-wrap; overflow-wrap: anywhere; }

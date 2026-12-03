@@ -1,3 +1,4 @@
+import asyncio
 import inspect
 import json
 import logging
@@ -11,6 +12,7 @@ from backend.events import EventName, WorkflowEvent
 from backend.llm.client import LLMClient, ModelError
 from backend.schemas import AgentKey
 from backend.tools.registry import TOOLS
+from backend.research_files import FilePolicyError
 from backend.trace import tool_summary
 
 logger = logging.getLogger(__name__)
@@ -23,8 +25,10 @@ class AgentRun:
         self.writer = writer
         self.client = client
         self.run_id = uuid4().hex
+        self.state["run_id"] = self.run_id
         self.tool_results = {}
         self.tool_arguments = {}
+        self.research_results = {}
 
     def emit(self, event: EventName, status: str, detail: str, **fields):
         record = WorkflowEvent.create(event, self.state["task_id"], self.config.name, status, detail, run_id=self.run_id, **fields)
@@ -34,6 +38,8 @@ class AgentRun:
         if name not in self.config.tools:
             raise ModelError("模型请求了未注册到当前 Agent 的工具")
         spec = TOOLS[name]
+        if spec.scope == "research" and not self.state.get("research_mode"):
+            raise ModelError("工具仅可在研究任务中执行")
         try:
             return spec.arguments.model_validate(args or {})
         except ValidationError as exc:
@@ -42,21 +48,37 @@ class AgentRun:
     async def invoke(self, name: str, args: dict | None = None):
         parameters = self.parameters(name, args)
         spec = TOOLS[name]
-        if name in self.tool_results:
+        args_snapshot = parameters.model_dump()
+        request_key = (name, parameters.model_dump_json())
+        if spec.repeatable and request_key in self.research_results:
+            return self.research_results[request_key]
+        if not spec.repeatable and name in self.tool_results:
             if args is not None and self.tool_arguments[name] != parameters:
                 raise ModelError("同一节点已用其他参数执行该工具")
             return self.tool_results[name]
         call_id = uuid4().hex
-        self.emit("tool_started", "running", spec.description, tool=name, call_id=call_id, snapshot=parameters.model_dump())
+        public_input = {key: value for key, value in args_snapshot.items() if key not in spec.redact_arguments}
+        self.emit("tool_started", "running", spec.description, tool=name, call_id=call_id, snapshot=public_input)
         try:
-            output = spec.function(self.state, parameters)
-            if inspect.isawaitable(output):
-                output = await output
-        except Exception:
-            self.emit("tool_failed", "failed", "工具执行失败", tool=name, call_id=call_id)
+            async with asyncio.timeout(spec.timeout):
+                if spec.scope == "research" and not inspect.iscoroutinefunction(spec.function):
+                    output = await asyncio.to_thread(spec.function, self.state, parameters)
+                else:
+                    output = spec.function(self.state, parameters)
+                    if inspect.isawaitable(output):
+                        output = await output
+                output = spec.validate_output(output)
+        except Exception as error:
+            detail = "工具执行超时" if isinstance(error, TimeoutError) else (
+                str(error) if isinstance(error, FilePolicyError) else "工具执行或结果校验失败"
+            )
+            self.emit("tool_failed", "failed", detail, tool=name, call_id=call_id)
             raise
-        self.tool_results[name] = output
-        self.tool_arguments[name] = parameters
+        if spec.repeatable:
+            self.research_results[request_key] = output
+        else:
+            self.tool_results[name] = output
+            self.tool_arguments[name] = parameters
         self.emit("tool_completed", "completed", spec.description, tool=name, call_id=call_id, snapshot=tool_summary(output))
         return output
 

@@ -1,0 +1,14 @@
+{
+  "benchmark_id": "community-methods-corpus",
+  "version": "1.0",
+  "task_kind": "literature_review",
+  "prompt": "请对合成微生物群落的公开研究方法进行文献调研，整理研究论文、研究对象、方法、证据来源和适用范围，生成文献表格及主报告。",
+  "source": {"dataset_id": "community-methods-literature", "version": "2026-12-03"},
+  "pmids": ["30082706", "39478083", "39478084", "40408146"],
+  "figure_locator": "Figure 1b,d",
+  "evidence_counts": {"metadata_and_abstract": 4, "full_text": 1},
+  "skills": {"literature-review": "1.0", "citation-verification": "1.0"},
+  "tools": ["search_literature", "query_scientific_database", "get_publication_metadata", "read_literature", "validate_citation", "validate_dataset", "summarize_table", "plot_chart", "create_artifact"],
+  "artifacts": ["literature/search.json", "intermediate/abstract-screen.csv", "results/evidence.csv", "figures/evidence-levels.png", "reviews/citations.json", "results/report.md"],
+  "human_review": "Pending review of individual evaluation exports. Source verification is recorded with each evidence claim."
+}

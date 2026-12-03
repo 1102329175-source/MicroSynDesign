@@ -9,6 +9,7 @@ import { Dashboard, Status } from "@/components/dashboard";
 import { Design } from "@/components/design";
 import { Markdown } from "@/components/markdown";
 import { PaperLibrary, ProjectSwitcher } from "@/components/project-switcher";
+import { ResearchSkills, ScienceLibrary } from "@/components/science-library";
 import { Composition, Empty, Network, Simulation } from "@/components/visuals";
 import { useSession } from "@/hooks/use-session";
 import { api, post, scenarios, timeLabel, type Health, type Project, type Overview, type Paper, type Session, type Strain, type Task, type TaskSummary } from "@/lib/api";
@@ -18,6 +19,8 @@ const navigation = [
   { id: "literature", label: "文献库", icon: BookOpen },
   { id: "network", label: "菌群可视化", icon: NetworkIcon },
   { id: "strains", label: "菌株知识库", icon: Database },
+  { id: "science", label: "科学数据与数据集", icon: Database },
+  { id: "skills", label: "研究 Skills", icon: BookOpen },
   { id: "reports", label: "设计报告中心", icon: FileText },
   { id: "home", label: "科研总览", icon: House },
   { id: "settings", label: "设置", icon: Settings2 },
@@ -157,12 +160,12 @@ export default function Page() {
     selectSession(task.session_id); chooseTask(task.task_id);
   };
 
-  async function submit(note: boolean) {
+  async function submit(note: boolean, research: boolean) {
     const text = draft.trim();
     if (!text || chat.running || chat.submitting) return;
     const canFollow = current?.task_status === "clarification" || current?.task_status === "completed";
-    const source = canFollow ? current?.task_id : undefined;
-    if (await chat.submit(text, source, source ? plan?.community_id : undefined, () => createSession(true), note)) {
+    const source = canFollow && !research ? current?.task_id : undefined;
+    if (await chat.submit(text, source, source ? plan?.community_id : undefined, () => createSession(true), note, research)) {
       setDraft(currentDraft => currentDraft.trim() === text ? "" : currentDraft);
       if (!note) { chooseTask(""); choosePlan(""); }
     }
@@ -172,6 +175,8 @@ export default function Page() {
   const archivePlans = fetchedArchive?.intermediate_results.plans ?? [];
   const shownPlan = archivePlans.find((candidate) => candidate.community_id === planId) ?? archivePlans[0];
   const activeNav = navigation.find((item) => item.id === view)!;
+  const scientificView = view === "science" || view === "skills" || (view === "design" &&
+    current?.intermediate_results.execution_plan?.route === "research") || (view === "reports" && !!fetchedArchive?.intermediate_results.research);
 
   return <div className="shell">
     {mobileNav && <button className="mobile-scrim" aria-label="关闭导航" onClick={() => setMobileNav(false)} />}
@@ -192,7 +197,7 @@ export default function Page() {
         </button>) : <p>暂无历史会话</p>}
       </div>
       <div className="sidebar-foot"><div className="tile-icon muted-tile"><FlaskConical size={18} /></div>
-        <div><strong>本地科研工作区</strong><span>{health?.model || "Simulation"}</span></div>
+        <div><strong>本地科研工作区</strong><span>{health?.model || "本地规则"}</span></div>
       </div>
     </aside>
     <div className="main">
@@ -201,7 +206,7 @@ export default function Page() {
           <button className="icon-button menu-toggle" aria-label="打开导航" onClick={() => setMobileNav(true)}><Menu size={22} /></button>
           <span>{projects.find(p => p.project_id === projectId)?.name || "工作空间"}</span><ChevronRight size={15} /><strong>{activeNav.label}</strong>
         </div>
-        <div className="top-actions"><Simulation>{overview?.mode === "model" ? "模型接入 · Simulation" : "Demo · Simulation"}</Simulation>
+        <div className="top-actions">{!scientificView && <Simulation>{overview?.mode === "model" ? "模型接入 · Simulation" : "Demo · Simulation"}</Simulation>}
           <span className="system-state"><Radio size={15} />{error ? "服务不可用" : loading ? "连接中" : "本地服务已连接"}</span></div>
       </header>
       {error && <div className="error-banner" role="alert">{error}<button className="text-button" onClick={refreshIndex}>重新连接</button></div>}
@@ -221,6 +226,8 @@ export default function Page() {
           onSelect={(task) => { chooseTask(task.task_id); choosePlan(""); }} plan={plan} setPlan={choosePlan}
           onMember={(id) => { setStrainId(id); navigate("strains"); }} />}
         {view === "strains" && <StrainLibrary requested={strainId} clear={() => setStrainId("")} />}
+        {view === "science" && <ScienceLibrary/>}
+        {view === "skills" && <ResearchSkills/>}
         {view === "literature" && <PaperLibrary papers={papers} error={error}/>}
         {view === "settings" && <section className="view"><div className="page-heading"><h1>工作区设置</h1></div>
           <div className="panel settings-panel"><h2>服务端配置</h2><dl><dt>模型供应商</dt><dd>{health?.provider || "Demo"}</dd>
@@ -229,7 +236,7 @@ export default function Page() {
             <p>在服务端环境变量或项目 .env 中修改配置，重新启动后生效。</p></div></section>}
         {(view === "reports" || view === "network") && <div className="view">
           <div className="page-heading"><div><h1>{view === "reports" ? "设计报告中心" : "菌群可视化"}</h1>
-            <p>{view === "reports" ? "查阅历史方案、规则依据和方法背景。" : "比较组分权重，检查抽象互作与接口交换。"}</p></div><Simulation /></div>
+            <p>{view === "reports" ? "查阅历史方案和文献调研报告。" : "比较组分权重，检查抽象互作与接口交换。"}</p></div>{view === "network" && <Simulation />}</div>
           {archiveError && <p className="error-banner" role="alert">{archiveError}</p>}
           <div className="archive-grid">
             <aside className="panel archive-list"><div className="panel-head"><h2>已完成任务</h2></div>

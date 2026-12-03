@@ -76,7 +76,7 @@ class Artifact(BaseModel):
     artifact_id: str
     task_id: str
     run_id: str | None
-    kind: Literal["execution_plan", "literature", "strains", "interactions", "baseline", "plans", "audit", "report"]
+    kind: Literal["execution_plan", "literature", "strains", "interactions", "baseline", "plans", "audit", "report", "research_file"]
     name: str
     path: str
     created_at: str

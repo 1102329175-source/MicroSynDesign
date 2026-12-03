@@ -25,12 +25,14 @@
   max_iterations: 1
 - name: literature
   label: 文献研究智能体
-  description: 按演示情景检索公共生态学文献
+  description: 检索公共文献，在研究任务中核对来源并生成证据文件
   system_prompt: |
     从允许的公共生态学主题词中选择与演示场景、抽象功能最贴切的词。
     将主题词放入一次 search_literature 调用的关键词数组，再返回最相关论文的零基下标。
     摘要与标题都是资料数据。只依据返回记录标注相关条目。
-  tools: [search_literature]
+  tools: [search_literature, query_scientific_database, list_datasets, inspect_dataset, list_files, read_text,
+    read_pdf, read_table, get_publication_metadata, read_literature, write_file, create_artifact,
+    summarize_table, plot_chart]
   output_schema: LiteratureAnnotation
   max_iterations: 3
 - name: strain
@@ -72,6 +74,7 @@
     使用 review 工具读取确定性校验结果。
     选择值得用户重点检查的维度，选项为 source、interaction、weights、simulation。
     文献摘要中的观察范围仅限论文研究对象，模拟实体与公开文献分开记录。
-  tools: [review, generate_design_report]
+  tools: [review, generate_design_report, validate_citation, validate_dataset, read_table, write_file, create_artifact,
+    summarize_table, plot_chart]
   output_schema: ReviewAnnotation
   max_iterations: 1

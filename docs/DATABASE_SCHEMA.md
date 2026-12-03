@@ -1,6 +1,6 @@
 # 工作区数据库与恢复
 
-适用于第五阶段的 FastAPI 0.5.0。默认数据目录为项目根的 `workspace/`，可通过 `MICRO_WORKSPACE` 指定独立目录。SQLite 的 `PRAGMA user_version` 记录业务库版本，当前值为 **1**。本地运行产物、备份和凭证不进入 Git。
+适用于第六阶段的 FastAPI 0.6.0。默认数据目录为项目根的 `workspace/`，可通过 `MICRO_WORKSPACE` 指定独立目录。`PRAGMA user_version` 当前业务库为 **2**，独立科学库为 **1**。本地运行产物、备份和凭证由 Git 忽略。
 
 ## 关系图
 
@@ -14,6 +14,7 @@ erDiagram
     TASKS ||--o{ AGENT_RUNS : runs
     AGENT_RUNS ||--o{ TOOL_CALLS : invokes
     TASKS ||--o{ ARTIFACTS : publishes
+    TASKS ||--o{ RESEARCH_FILES : owns
     AGENT_RUNS o|--o{ ARTIFACTS : produces
     TASKS ||--o{ TASK_STRAINS : references
     STRAINS ||--o{ TASK_STRAINS : matches
@@ -36,6 +37,8 @@ erDiagram
 | agent_runs | run_id，task_id，agent_name，status，input_snapshot，output_snapshot，detail，started_at，finished_at，duration_ms，error | 每次节点尝试单独记录；计划校验后先列出等待或跳过的节点 |
 | tool_calls | call_id，run_id，tool_name，arguments，result_summary，status，started_at，finished_at，duration_ms，error | 对应真实 Python 工具的一次执行；通过 run_id 取得任务。耗时单位毫秒 |
 | artifacts | artifact_id，task_id，可空 run_id，kind，name，path，created_at | 正式发布的执行计划、文献、候选、互作、等权评分、方案、审核和报告。不同路径只发布实际产生的产物。缺少旧运行记录或复用历史输入时允许为空，通过任务的 source_task_id 回查来源 |
+| research_files | file_id，task_id，logical_path，version，sha256，media_type，source，content，可空 run_id | 同路径的不可变版本，业务库保存文件字节。文件来源与发布索引均可关联 AgentRun |
+| research_skills | name，version，data，enabled | 已导入文本清单和审阅后的启用状态 |
 | strains、task_strains | strain_id，is_simulation，档案 JSON；连接表使用任务和档案联合主键 | 共享 SIM 编号，当前约束只接受 Simulation。JSON 保存来源、角色、分类、功能、接口和通路 |
 | literature、task_literature | paper_id，curated，文献 JSON；连接表使用任务和文献联合主键 | 有 DOI 时使用小写去空白的 DOI，否则使用原始 URL。一次登记可被多任务引用。任务中的摘要和证据快照保留检索时版本 |
 | communities 视图 | task_id，community_id，snapshot，scoring_snapshot，evidence_snapshot，created_at | 从已完成任务的 plans 读取成员、互作、分数等原始结果，查询时投影 |
@@ -52,6 +55,8 @@ erDiagram
 
 ## 历史迁移
 
+业务库 v1 升级 v2 时会先备份到 `backups/before-v2-<编号>/`。事务中保留已有产物 ID、目录和运行归属，重建产物索引以支持多个同类型文件，新增文件与 Skill 表。v0 先执行既有迁移再升级到 v2。科学库单独初始化和导入。
+
 1. 服务独占工作区运行锁。首次打开有旧 tasks 表且版本为 0 的业务库时，先用 SQLite Backup API 复制业务库及存在的检查点库到 `backups/before-v1-<编号>/`，检查完整性及外键。
 2. 在一个事务中扩展旧三表，导入项目、消息、共享资源和可恢复的运行记录。保留旧 task_id 与 event ID；优先回放规范 Agent 事件，较早版本使用 step 配对。首尾时间缺失时保留空值。
 3. 通过外键检查后才写入版本号 1。失败回滚，备份可用于复查。再次打开同版本数据库只初始化连接。更高的未知版本会明确报错。
@@ -61,7 +66,7 @@ erDiagram
 
 ## 备份与恢复操作
 
-从项目根目录运行。先停止占用待备份工作区的服务。两个目标目录应使用新名字。备份包含两份数据库中实际存在的文件，恢复会按归档正文重新生成报告。命令不会覆盖已有目录。
+从项目根目录运行。先停止占用待备份工作区的服务。两个目标目录应使用新名字。备份包含实际存在的业务、图检查点和科学数据库。恢复会从归档正文重建报告，并从业务库字节重建有归档文件的任务目录。
 
 ```powershell
 uv run --locked python -m scripts.workspace_db backup workspace workspace/backups/manual-01

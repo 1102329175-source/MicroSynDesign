@@ -11,6 +11,7 @@ from backend.agents.registry import AGENTS
 from backend.agents.runner import AgentRun
 from backend.config import Settings
 from backend.llm.client import LLMClient
+from backend import research_workflow
 from backend.schemas import (
     AgentKey, Candidate, Community, DesignRequest, ExecutionPlan, Intent, Interaction,
     LiteratureResult, RemovalComparison, ReviewResult, Scores, Strain,
@@ -61,6 +62,10 @@ class DesignState(TypedDict, total=False):
     removal_comparison: RemovalComparison
     reply: str
     report: str
+    research_mode: bool
+    research_plan: dict
+    research_draft: dict
+    research: dict
 
 
 NODE_OUTPUT = TypeAdapter(DesignState)
@@ -281,7 +286,8 @@ async def emit_answer(run: AgentRun, paragraphs: list[str]) -> None:
 Node = Callable[[AgentRun], Awaitable[tuple[dict, str]]]
 
 
-def traced(key: AgentKey, node: Node, settings: Settings, client: LLMClient | None, config: SimulationConfig):
+def traced(key: AgentKey, node: Node, settings: Settings, client: LLMClient | None, config: SimulationConfig,
+           research_context=None):
     async def execute(state: DesignState):
         active_client = client if key == "master" or (
             state.get("intent") is not None and state["intent"].selected_by == "model"
@@ -291,6 +297,8 @@ def traced(key: AgentKey, node: Node, settings: Settings, client: LLMClient | No
             **state, "literature_online": settings.literature_online,
             "simulation": snapshot or config, "report_simulation": snapshot,
         }
+        if state.get("research_mode"):
+            context.update(research_context or {})
         run = AgentRun(key, context, get_stream_writer(), active_client)
         run.emit("agent_started", "running", run.config.description, snapshot=input_summary(state))
         try:
@@ -305,7 +313,7 @@ def traced(key: AgentKey, node: Node, settings: Settings, client: LLMClient | No
     return execute
 
 
-def build_graph(settings: Settings, checkpointer, client: LLMClient | None = None):
+def build_graph(settings: Settings, checkpointer, client: LLMClient | None = None, *, research_context=None):
     graph = StateGraph(DesignState)
     config = get_simulation_profile(settings.scoring_profile)
     nodes = {
@@ -318,7 +326,14 @@ def build_graph(settings: Settings, checkpointer, client: LLMClient | None = Non
     graph.add_node("knowledge_literature", traced("literature", literature, settings, client, config))
     graph.add_node("explain_focus", explain_focus)
     graph.add_node("removal", traced("prediction", removal, settings, client, config))
-    graph.add_edge(START, "master")
+    graph.add_node("research_plan", traced("master", research_workflow.plan, settings, None, config, research_context))
+    graph.add_node("research_literature", traced("literature", research_workflow.literature, settings, None, config, research_context))
+    graph.add_node("research_review", traced("review", research_workflow.review, settings, None, config, research_context))
+    graph.add_conditional_edges(START, lambda state: "research_plan" if state.get("research_mode") else "master",
+                                {"research_plan": "research_plan", "master": "master"})
+    graph.add_edge("research_plan", "research_literature")
+    graph.add_edge("research_literature", "research_review")
+    graph.add_edge("research_review", END)
 
     def route(state: DesignState):
         plan = state["execution_plan"]

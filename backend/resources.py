@@ -20,6 +20,17 @@ def index_results(conn, task):
     result = task.intermediate_results
     if result.get("execution_plan", {}).get("route") == "chat":
         return
+    for artifact in result.get("research", {}).get("files", []):
+        file_id, run_id = artifact["file_id"], artifact["run_id"]
+        row = conn.execute("""SELECT f.logical_path,s.project_id FROM research_files f
+            JOIN tasks t USING(task_id) JOIN sessions s USING(session_id)
+            JOIN agent_runs a ON a.run_id=f.run_id AND a.task_id=f.task_id
+            WHERE f.task_id=? AND f.file_id=? AND f.run_id=?""", (task.task_id, file_id, run_id)).fetchone()
+        if row is None:
+            raise ValueError("Research artifact is missing its task-scoped file or producer")
+        path = f"/api/projects/{row[1]}/runs/{task.task_id}/files/{file_id}"
+        conn.execute("INSERT INTO artifacts VALUES (?,?,?,?,?,?,?)",
+                     (file_id, task.task_id, run_id, "research_file", row[0], path, task.finished_at))
     for raw in result.get("strains", []):
         strain = Strain.model_validate(raw)
         conn.execute("INSERT OR IGNORE INTO strains VALUES (?,1,?)", (strain.strain_id, strain.model_dump_json()))

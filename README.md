@@ -4,6 +4,12 @@
 
 [完整技术文档](docs/TECHNICAL_DOCUMENTATION.md) · [工作台架构与验收](docs/PHASE_5_ARCHITECTURE.md) · [数据库 ER 图与迁移](docs/DATABASE_SCHEMA.md) · [开发路线图](docs/DEVELOPMENT_ROADMAP.md) · [文献证据与评分基准](docs/EVIDENCE_AND_SCORING_BENCHMARK.md)
 
+## 文献调研与科学数据
+
+在科研对话工作台选择「文献调研」，提交合成微生物群落公开方法的研究请求。该路线核对固定文献集，输出研究对象、证据出处和适用范围，并生成证据 CSV、统计图、审核记录和报告。在线候选检索可用 `MICRO_LITERATURE_ONLINE=true` 启用。
+
+左栏「科学数据与数据集」提供已导入的 BacDive 分类和菌株身份、真实论文及结构化证据。任务的「科研文件」支持上传、预览、下载和打包。 [科学数据目录](docs/SCIENTIFIC_DATA_FOUNDATION.md) · [文件工作区](docs/RESEARCH_WORKSPACE.md) · [第六阶段架构及验收](docs/PHASE_6_ARCHITECTURE.md)
+
 ## Windows 一键启动
 
 已在 Python 3.12.13、uv 0.11.28、Node.js 24.14.0 和 npm 11.18.0 下验证。使用项目根目录运行以下命令。安装依赖时需要访问 Python 和 npm 包仓库。

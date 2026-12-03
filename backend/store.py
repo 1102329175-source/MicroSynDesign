@@ -244,6 +244,9 @@ class Store:
             row = conn.execute("SELECT * FROM artifacts WHERE artifact_id=?", (artifact_id,)).fetchone()
             if row:
                 task = self._read(conn, row["task_id"])
+                if row["kind"] == "research_file":
+                    content = next(item for item in task.intermediate_results["research"]["files"] if item["file_id"] == artifact_id)
+                    return {**dict(row), "content": content}
                 content = task.final_report if row["kind"] == "report" else task.intermediate_results[row["kind"]]
                 return {**dict(row), "content": content}
 

@@ -1,6 +1,7 @@
 """Allowlisted summaries for the public execution inspector."""
 from backend.resources import paper_id
 from backend.schemas import BaselineResult, LiteratureResult, OptimizationResult, RemovalComparison, ReviewResult
+from backend.tools.research import CitationResult, DatasetResult, FileResult, SummaryResult, TableResult, TextResult
 
 
 def input_summary(state):
@@ -33,10 +34,29 @@ def output_summary(result):
         summary["baseline"] = result["baseline"].model_dump()
     if result.get("audit"):
         summary["checks"] = result["audit"].checks
+    if result.get("research_draft"):
+        summary["skills"] = [result["research_draft"]["skill"]]
+        summary["evidence_count"] = len(result["research_draft"]["records"])
+    if result.get("research"):
+        summary["skills"] = result["research"]["skills"][-1:]
+        summary["review_revision"] = result["research"]["audit"]["revision"]
     return summary
 
 
 def tool_summary(result):
+    if isinstance(result, FileResult):
+        return result.model_dump(include={"file_id", "logical_path", "version", "size", "sha256"})
+    if isinstance(result, CitationResult):
+        return result.model_dump()
+    if isinstance(result, DatasetResult):
+        return {"dataset_id": result.dataset["dataset_id"], "version": result.dataset["version"],
+                "verified": result.verified, "entities": result.entities}
+    if isinstance(result, SummaryResult):
+        return result.model_dump()
+    if isinstance(result, TableResult):
+        return {"rows": len(result.rows), "truncated": result.truncated}
+    if isinstance(result, TextResult):
+        return {"characters": len(result.text), "truncated": result.truncated}
     if isinstance(result, LiteratureResult):
         return {"retrieval": result.retrieval, "evidence_ids": [paper_id(p) for p in result.papers]}
     if isinstance(result, list):

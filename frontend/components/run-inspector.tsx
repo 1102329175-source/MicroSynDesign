@@ -12,10 +12,12 @@ const snapshotKeys: Record<string, string> = {
   checks: "审核结果", evidence_ids: "文献编号", execution_plan: "执行计划", baseline: "基线评分",
   source_task_id: "来源任务", count: "条目数", fields: "结果字段", characters: "字数", plan_count: "方案数",
   keywords: "检索词", retrieval: "检索来源", removed: "移除成员",
+  skills: "使用的 Skills", evidence_count: "证据条数", review_revision: "审核修订次数",
 };
 function Summary({ data }: { data: Record<string, unknown> }) {
   return <dl className="trace-fields">{Object.entries(data).map(([name, value]) => <div key={name}>
-    <dt>{snapshotKeys[name] ?? name}</dt><dd>{Array.isArray(value) ? value.join("、") :
+    <dt>{snapshotKeys[name] ?? name}</dt><dd>{Array.isArray(value) ? value.map(item => item && typeof item === "object"
+      ? "name" in item && "version" in item ? String(item.name) + " · " + String(item.version) : JSON.stringify(item) : item).join("、") :
       typeof value === "object" ? JSON.stringify(value) : String(value)}</dd></div>)}</dl>;
 }
 function stamp(value: string) { return new Date(value).toLocaleTimeString("zh-CN", { hour12: false }); }
@@ -45,6 +47,8 @@ export function RunInspector({ task, runtime, agents, close, openArtifact }: {
       {!task ? <p className="muted">发送研究需求后，这里会显示实际执行的步骤。</p> : <>
         <div className="task-meta"><Status value={task.task_status}/><span><Clock3 size={13}/> {duration === null ? "耗时未记录" : elapsed(duration)}</span></div>
         <p className="trace-caption">{timeLabel(task.created_at)} · {task.task_id.slice(0, 8)}</p>
+        {task.intermediate_results.research && <p className="trace-caption">检索 · {task.intermediate_results.research.retrieval.retrieval}
+          {task.intermediate_results.research.retrieval.retrieval_issue && " · " + task.intermediate_results.research.retrieval.retrieval_issue}</p>}
         <h3>执行阶段</h3>
         {active.length > 0 && <p className="current-stage">{active.map(r => labels.get(r.agent_name)?.label ?? r.agent_name).join("、")}</p>}
         {!runs.length && <p className="muted">{task.task_status === "running" ? "等候执行记录…" : "该任务没有已保存的运行记录。"}</p>}

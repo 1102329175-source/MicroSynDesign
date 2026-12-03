@@ -10,13 +10,14 @@ import { RunInspector } from "./run-inspector";
 interface Props {
   session?: SessionDetail; agents: Agent[]; active?: Task; running?: string; live?: Runtime;
   busy: boolean; error: string; streamIssue: string; loading: boolean; retry: () => void;
-  draft: string; changeDraft: (text: string) => void; onSubmit: (note: boolean) => void; onCancel: () => void;
+  draft: string; changeDraft: (text: string) => void; onSubmit: (note: boolean, research: boolean) => void; onCancel: () => void;
   onSelect: (task: Task) => void; plan?: Community; setPlan: (id: string) => void; onMember: (id: string) => void;
 }
 export function Design(props: Props) {
   const [showInspector, setShowInspector] = useState(true);
   const [tab, setTab] = useState<ResultTab>("plans");
   const [note, setNote] = useState(false);
+  const [research, setResearch] = useState(false);
   const results = useRef<HTMLDivElement>(null);
   const history = useRuntime(props.active && props.active.task_id !== props.running ? props.active.task_id : undefined, false);
   const runtime = props.active?.task_id === props.live?.task.task_id ? props.live : history.runtime;
@@ -32,6 +33,7 @@ export function Design(props: Props) {
   }, [messages.length, lastText]);
   const selectedId = props.active?.task_id;
   function openResult(kind: string) {
+    if (kind === "research_file") setTab("files");
     if (kind in resultTabs) setTab(kind as ResultTab);
     results.current?.scrollIntoView({ block: "nearest" });
   }
@@ -44,7 +46,7 @@ export function Design(props: Props) {
         {!messages.length ? <div className="chat-welcome"><div className="welcome-icon"><FlaskConical size={28}/></div>
           <h2>{props.loading ? "正在读取会话…" : "今天想研究什么群落？"}</h2>
           {!props.loading && <><p>可以描述模拟设计、修改已有方案，也可以直接提问。</p>
-            <div className="examples">{examples.map(example => <button key={example} onClick={() => { setNote(false); props.changeDraft(example); }}>{example}</button>)}</div></>}
+            <div className="examples">{examples.map(example => <button key={example} onClick={() => { setNote(false); setResearch(false); props.changeDraft(example); }}>{example}</button>)}</div></>}
         </div> : messages.map(message => {
           const task = tasks.find(t => t.task_id === message.task_id);
           if (message.role === "user") return <article className="turn bubble-user" key={message.message_id} data-role="user">
@@ -61,7 +63,7 @@ export function Design(props: Props) {
               <p>{["master", ...task.intermediate_results.execution_plan.agents].map(name => props.agents.find(a => a.agent === name)?.label ?? name).join(" · ")}</p></details>}
             {task && <button className="text-button" onClick={() => { props.onSelect(task); setShowInspector(true); setTab("plans"); }}>
               {task.task_id === selectedId ? "查看执行记录" : "从此消息继续研究"}<ChevronDown size={13}/></button>}
-            {task && task.task_id === selectedId && task.task_status !== "clarification" && task.intermediate_results.execution_plan?.route !== "chat" && <div ref={results}><ResearchResults task={task} plan={props.plan}
+            {task && task.task_id === selectedId && task.task_status !== "clarification" && <div ref={results}><ResearchResults task={task} plan={props.plan} projectId={props.session?.project_id}
               setPlan={props.setPlan} tab={tab} changeTab={setTab} onMember={props.onMember}/></div>}
           </div></article>;
         })}
@@ -72,14 +74,20 @@ export function Design(props: Props) {
         {props.active && latest?.task_id !== selectedId && <p className="source-hint">正在追问 {timeLabel(props.active.created_at)} 的任务
           {latest && <button className="text-button" onClick={() => props.onSelect(latest)}>回到最新任务</button>}</p>}
         {props.active?.intermediate_results.plans?.length && !props.running ? <div className="quick-actions">{["为什么选这几个成员？", "移除一个成员会怎样？", "推荐另一个组合"].map(s =>
-          <button key={s} onClick={() => { setNote(false); props.changeDraft(s); }}>{s}</button>)}</div> : null}
-        <form onSubmit={e => { e.preventDefault(); props.onSubmit(note); }}>
+          <button key={s} onClick={() => { setNote(false); setResearch(false); props.changeDraft(s); }}>{s}</button>)}</div> : null}
+        <form onSubmit={e => { e.preventDefault(); props.onSubmit(note, research); }}>
           <label className="sr-only" htmlFor="requirement">{note ? "研究笔记" : "设计需求"}</label>
           <textarea id="requirement" value={props.draft} maxLength={2400} onChange={e => props.changeDraft(e.target.value)}
-            placeholder={note ? "记录研究笔记…" : props.active?.task_status === "clarification" ? "补充条件、调整人数或继续提问…" : "输入问题、设计需求，或追问已有方案…"}
-            onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); props.onSubmit(note); } }}/>
-          <div className="composer-footer"><button type="button" className="text-button" aria-pressed={note} onClick={() => setNote(!note)}>
-            <FilePenLine size={15}/>{note ? "笔记模式" : "记笔记"}</button>
+            placeholder={note ? "记录研究笔记…" : research ? "描述希望核对的合成群落公开方法…" : props.active?.task_status === "clarification" ? "补充条件、调整人数或继续提问…" : "输入问题、设计需求，或追问已有方案…"}
+            onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); props.onSubmit(note, research); } }}/>
+          <div className="composer-footer"><div className="composer-modes">
+            <button type="button" className="text-button" aria-pressed={note} onClick={() => { setNote(!note); setResearch(false); }}>
+              <FilePenLine size={15}/>{note ? "笔记模式" : "记笔记"}</button>
+            <button type="button" className="text-button" aria-pressed={research} onClick={() => {
+              setResearch(!research); setNote(false);
+              if (!research && !props.draft.trim()) props.changeDraft("请对合成微生物群落的公开研究方法进行文献调研，整理研究对象、方法、来源和适用范围，生成证据表和报告。");
+            }}>文献调研</button>
+          </div>
             {props.running ? <button type="button" className="button secondary" onClick={props.onCancel}><Square size={14}/>中断任务</button>
               : <button className="button primary" disabled={props.busy || props.loading || !props.draft.trim()}><Send size={15}/>{note ? "保存笔记" : "发送"}</button>}</div>
         </form>
